@@ -1,139 +1,71 @@
-"""CLI Entrypoint for AMS Log Parser package."""
+"""CLI: python3 main.py -i 20260101_100000.bin [-o out_dir]"""
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Optional, Sequence
 
-from AMS_Parser.adapters.csv_exporter import CsvGpsExporterAdapter
-from AMS_Parser.adapters.file_reader import ChunkedBinaryReaderAdapter
-from AMS_Parser.application.dtos import ParseResultDTO
-from AMS_Parser.application.registry import DecoderRegistry
-from AMS_Parser.application.use_cases import ParseBinaryLogUseCase
-from AMS_Parser.domain.enums import LogSourceId
+from AMS_Parser.convert import ConvertResult, convert
+from AMS_Parser.log_format import LOG_FORMAT_VERSION, LogSourceId
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    """Creates the command line argument parser."""
     parser = argparse.ArgumentParser(
-        prog="ams-log-parser",
-        description="Professional Hexagonal Parser for AMS Binary Telemetry Logs (*.bin)",
+        prog="ams-bin2csv",
+        description="AMS SD log (*.bin, format v3) -> one CSV per record type",
     )
-    parser.add_argument(
-        "-i", "--input",
-        type=Path,
-        required=True,
-        help="Path to the input binary log file (*.bin)",
-    )
-    parser.add_argument(
-        "-o", "--output-dir",
-        type=Path,
-        default=Path("./output"),
-        help="Destination directory for exported CSV files (default: ./output)",
-    )
-    parser.add_argument(
-        "-v", "--verbose",
-        action="store_true",
-        help="Enable detailed diagnostic output",
-    )
+    parser.add_argument("-i", "--input", type=Path, required=True, help="SD log file (*.bin)")
+    parser.add_argument("-o", "--output-dir", type=Path, default=None,
+                        help="where the CSV files go (default: a folder named like the .bin, next to it)")
     return parser
 
 
-def format_summary(result: ParseResultDTO) -> str:
-    """Formats an ingestion summary report for CLI output."""
-    audit = result.audit
-    lines = []
-    lines.append("=" * 80)
-    lines.append(" AMS_PARSER — TELEMETRY INGESTION REPORT")
-    lines.append("=" * 80)
-    lines.append(f" File path:       {audit.source_file}")
-    lines.append(f" File size:       {audit.file_size_bytes:,} bytes ({audit.file_size_bytes / 1024:.1f} KB)")
-    lines.append(f" 4096-B blocks:   {audit.total_blocks} blocks")
-
-    if result.file_header:
-        hdr = result.file_header
-        lines.append(f" Format version:  {hdr.format_version} (block size: {hdr.block_size_B} B, pool: {hdr.pool_blocks})")
-
-    lines.append("-" * 80)
-    lines.append(" RECORD BREAKDOWN:")
-    for src_id, count in sorted(audit.record_counts.items()):
-        name = LogSourceId.get_name(src_id)
-        status = " (Decoded)" if src_id not in audit.unhandled_sources else " (Ignored/Unhandled)"
-        lines.append(f"   [0x{src_id:02X}] {name:<16}: {count:,} records{status}")
-    lines.append(f"   Total parsed:     {audit.total_records:,} records")
-
-    # Sequence integrity
-    lines.append("-" * 80)
-    lines.append(" INTEGRITY AUDIT:")
-    if not audit.sequence_gaps:
-        lines.append("   Sequence check:   OK (100% monotonic, 0 gaps detected)")
+def format_summary(result: ConvertResult, bin_path: Path) -> str:
+    a = result.audit
+    lines = ["=" * 72, " AMS SD LOG -> CSV", "=" * 72]
+    lines.append(f" File:          {bin_path} ({a.file_size_B:,} B, {a.blocks} blocks)")
+    hdr = result.file_header
+    if hdr:
+        lines.append(f" Format:        v{hdr['format_version']}   firmware {hdr['fw_version']}"
+                     f"{'   DEBUG build' if hdr['debug_build'] else ''}")
+        if hdr["format_version"] != LOG_FORMAT_VERSION:
+            lines.append(f" WARNING:       this decoder knows format v{LOG_FORMAT_VERSION}: check the columns")
     else:
-        lines.append(f"   WARNING:          Detected {len(audit.sequence_gaps)} sequence counter gaps:")
-        for last_seq, new_seq in audit.sequence_gaps[:5]:
-            lines.append(f"     Gap: {last_seq} -> {new_seq}")
-        if len(audit.sequence_gaps) > 5:
-            lines.append(f"     ... and {len(audit.sequence_gaps) - 5} more gaps")
-
-    # GPS metrics
-    gps = result.gps_records
-    lines.append("-" * 80)
-    lines.append(f" GPS SUBSYSTEM ({len(gps):,} total records):")
-    if gps:
-        valid_fixes = result.valid_gps_fixes
-        fix_pct = (valid_fixes / len(gps)) * 100.0 if gps else 0.0
-        max_speed = max(r.speed_kmh for r in gps)
-        avg_speed = sum(r.speed_kmh for r in gps) / len(gps)
-        t_start = gps[0]
-        t_end = gps[-1]
-        dt_s = (t_end.timestamp_ms - t_start.timestamp_ms) / 1000.0 if t_end.timestamp_ms >= t_start.timestamp_ms else 0.0
-
-        lines.append(f"   Valid fix ratio:  {valid_fixes:,} / {len(gps):,} ({fix_pct:.1f}%)")
-        lines.append(f"   Max speed:        {max_speed:.2f} km/h")
-        lines.append(f"   Average speed:    {avg_speed:.2f} km/h")
-        lines.append(f"   Start UTC:        {t_start.utc_date_str} {t_start.utc_time_str} (tick: {t_start.timestamp_ms} ms)")
-        lines.append(f"   End UTC:          {t_end.utc_date_str} {t_end.utc_time_str} (tick: {t_end.timestamp_ms} ms)")
-        lines.append(f"   Session duration: {dt_s:.1f} s (~{dt_s / 60:.1f} min)")
+        lines.append(" WARNING:       no file header record (first block missing?)")
+    if result.sim_data:
+        lines.append(" " + "!" * 70)
+        lines.append(" !!  SIMULATED DATA (FEATURE_SIM_DATA_ENABLE): nothing here was measured  !!")
+        lines.append(" " + "!" * 70)
+    lines.append(f" Duration:      {result.duration_s:.1f} s  ({a.records:,} records)")
+    lines.append("-" * 72)
+    lines.append(" Records by source:")
+    for src, count in sorted(a.counts.items()):
+        lines.append(f"   0x{src:02X} {LogSourceId.name_of(src):<14} {count:>10,}")
+    lines.append("-" * 72)
+    if a.seq_gaps:
+        lines.append(f" Integrity:     {a.lost_records:,} records LOST on the board ({len(a.seq_gaps)} gaps in seq)")
     else:
-        lines.append("   No GPS records found.")
-
-    # Exported files
-    lines.append("-" * 80)
-    lines.append(" EXPORTED ARTIFACTS:")
-    if result.exported_files:
-        for f in result.exported_files:
-            lines.append(f"   -> {f}")
-    else:
-        lines.append("   (None)")
-    lines.append("=" * 80)
+        lines.append(" Integrity:     OK (seq continuous, nothing lost)")
+    if a.truncated or result.decode_errors or result.unknown_sources:
+        lines.append(f"                truncated {a.truncated}, undecodable {result.decode_errors}, "
+                     f"unknown sources {sum(result.unknown_sources.values())}")
+    lines.append("-" * 72)
+    lines.append(" CSV files:")
+    for path in result.csv_files:
+        lines.append(f"   {path}  ({result.rows_per_table.get(path.stem, 0):,} rows)")
+    lines.append("=" * 72)
     return "\n".join(lines)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Main CLI execution flow."""
-    parser = build_arg_parser()
-    args = parser.parse_args(argv)
-
-    # Composition Root: Dependency Injection
-    reader = ChunkedBinaryReaderAdapter()
-    registry = DecoderRegistry.create_default()
-    gps_exporter = CsvGpsExporterAdapter()
-
-    use_case = ParseBinaryLogUseCase(
-        reader=reader,
-        registry=registry,
-        gps_exporter=gps_exporter,
-    )
-
+    args = build_arg_parser().parse_args(argv)
+    out_dir = args.output_dir if args.output_dir is not None else args.input.with_suffix("")
     try:
-        result = use_case.execute(
-            input_file=args.input,
-            output_dir=args.output_dir,
-        )
-    except Exception as exc:
+        result = convert(args.input, out_dir)
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-
-    print(format_summary(result))
+    print(format_summary(result, args.input))
     return 0
 
 

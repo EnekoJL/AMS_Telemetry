@@ -1,241 +1,451 @@
-/**
- * AMS Telemetry Studio — Master Application Coordinator.
- * Unified Single-View Cockpit Dashboard with Collapsible Map & HUD,
- * 60 FPS linked crosshair, multi-channel streams, and synchronized zoom.
- */
+// AMS Telemetry Viewer: wiring (session load, laps, buttons, keyboard, drag & drop).
+import { api } from "./api.js";
+import { Charts } from "./charts.js";
+import { escapeHtml, fmtBytes, fmtDuration, setLimits } from "./format.js";
+import { CursorBar } from "./hud.js";
+import { LapTower, renderSummary } from "./laps.js";
+import { layout, panelDef, resetLayout, saveLayout } from "./layout.js";
+import { TrackMap } from "./map.js";
+import { Sessions } from "./sessions.js";
+import { SetupForm, setupSummary } from "./setup.js";
+import { LapView } from "./lap_view.js";
+import { RpmView } from "./rpm_view.js";
+import { on, setView, state, tvZoom } from "./state.js";
 
-import { fetchCurrentSession, uploadSessionFile, uploadMultiTelemetryFiles, loadSampleSession } from "./api.js?v=2.1";
-import { TrackMap } from "./map.js?v=2.1";
-import { TelemetryHUD } from "./hud.js?v=2.1";
-import { MultiTelemetryCharts } from "./multi_chart.js?v=2.1";
+const $ = (id) => document.getElementById(id);
 
-class TelemetryStudioApp {
-  constructor() {
-    this.sessionData = null;
-    this.points = [];
-    this.mapVisible = true;
-    this.rafPending = false;
-    this.pendingPoint = null;
+const charts = new Charts($("panels"));
+const cursorBar = new CursorBar($("cursorbar"));
+const map = new TrackMap($("map"), { onPick: (t) => charts.showCursor(t) });
+const tower = new LapTower($("tower"), { onSelect: selectLap, onPickGate: pickGate, onAutoGate: autoGate, onCompare: () => toggleLaps(true) });
+const setupForm = new SetupForm({ toast, onSaved: (id, setup) => setupSaved(id, setup) });
+const sessions = new Sessions({ onOpen: (id) => openSession(id), onEdit: (id, opts) => setupForm.open(id, opts), toast });
+const rpmView = new RpmView($("rpm-view"), { toast });
+const lapView = new LapView($("lap-view"), { toast });
 
-    this.hud = new TelemetryHUD();
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
-    // Map coordinator with point selection callback
-    this.trackMap = new TrackMap("track-map", (idx) => {
-      this.handleMapPointSelected(idx);
-    });
+// ---- session ----------------------------------------------------------------------
 
-    // Multi-channel stacked charts manager with real-time hover callback
-    this.multiCharts = new MultiTelemetryCharts("telemetry-charts-section", (ptGps) => {
-      this.handleChartPointHover(ptGps);
-    });
-
-    this.initEventListeners();
-    this.initSession();
+async function openSession(id) {
+  let meta, track, laps;
+  try {
+    [meta, track, laps] = await Promise.all([api.meta(id), api.track(id), api.laps(id)]);
+  } catch (err) {
+    toast(`No se pudo abrir ${id}: ${err.message}`, true);
+    return;
   }
+  state.sessionId = id;
+  state.meta = meta;
+  state.catalog = new Map(meta.channels.map((c) => [c.id, c]));
+  state.duration = meta.duration_s;
+  state.trackT0Fix = track.t.length ? track.t[0] : null;
+  state.view = { t0: -1, t1: -1 };
+  state.cursorT = null;
+  state.laps = laps;
+  state.selectedLap = null;
+  setLimits(meta.limits);
+  history.replaceState(null, "", `#s=${encodeURIComponent(id)}`);
 
-  handleChartPointHover(ptGps) {
-    if (!ptGps) return;
-    this.pendingPoint = ptGps;
+  $("welcome").hidden = true;
+  renderHeader(meta);
+  renderBanners(meta.meta);
+  applyVisibility();
+  try {
+    map.rot = layout.mapRotation || 0;
+    $("map-rot0").textContent = `${map.rot}°`;
+    map.setTrack(track);
+    map.setGate(laps.gate);
+  } catch (err) { console.warn("map", err); }
+  tower.render();
+  renderSummary($("summary"), { onClearLap: () => selectLap(null) });
+  cursorBar.build();
+  setView(0, meta.duration_s);
+  charts.build();
+  requestAnimationFrame(() => map.invalidate());
+  requestCursorValues(Math.min(1, meta.duration_s));
+  rpmView.reset();
+  lapView.reset();
+}
 
-    if (!this.rafPending) {
-      this.rafPending = true;
-      requestAnimationFrame(() => {
-        this.rafPending = false;
-        if (this.pendingPoint) {
-          this.hud.updateInstant(this.pendingPoint);
-          if (this.mapVisible) {
-            this.trackMap.setCursorPosition(this.pendingPoint);
-          }
-        }
-      });
-    }
+function renderHeader(meta) {
+  const m = meta.meta;
+  const d = new Date(m.start_utc);
+  const title = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${m.start_utc.slice(11, 16)} UTC`;
+  const src = { gps: "", filename: " (fecha del nombre del fichero)", upload: " (fecha de subida)" }[m.date_source] || "";
+  const st = m.setup || {};
+  const summary = setupSummary(st);
+  $("session-info").innerHTML =
+    (st.name ? `<span class="title-stack"><span class="title">${escapeHtml(st.name)}</span><span class="meta-date">${escapeHtml(title)}</span></span>`
+      : `<span class="title">${escapeHtml(title)}</span>`) +
+    `<button id="btn-setup" class="setup-chip${summary ? "" : " empty"}" title="Nombre y configuración de la moto en esta sesión (editar)">` +
+    `${summary ? escapeHtml(summary) : "＋ Configuración de la moto"} ✎</button>` +
+    (m.sim_data ? `<span class="sim-pill">SIM</span>` : "") +
+    `<span class="meta">${fmtDuration(meta.duration_s)} de grabación${escapeHtml(src)}, ${escapeHtml(m.source_name)}, firmware ${escapeHtml(m.fw_version || "?")}${m.debug_build ? " (Debug)" : ""}</span>`;
+  $("btn-setup").addEventListener("click", () => setupForm.open(state.sessionId));
+}
+
+/** Setup saved from the form: refresh every place that shows it. */
+function setupSaved(id, setup) {
+  if (id === state.sessionId) {
+    state.meta.meta.setup = Object.keys(setup).length ? setup : null;
+    renderHeader(state.meta);
   }
+  if (sessions.isOpen) sessions.refresh();
+  rpmView.setupChanged(id, setup);
+}
 
-  handleMapPointSelected(idx) {
-    if (!this.points.length || idx < 0 || idx >= this.points.length) return;
-    const pt = this.points[idx];
-    if (!pt) return;
+function renderBanners(m) {
+  const out = [];
+  if (m.sim_data) out.push(`<div class="banner banner-sim">Datos simulados: esta grabación se hizo con FEATURE_SIM_DATA_ENABLE, nada se midió en la moto.</div>`);
+  if (m.lost_records) out.push(`<div class="banner banner-warn">Se perdieron ${m.lost_records} registros en la placa (${m.seq_gaps} huecos). Las líneas se cortan donde faltan datos.</div>`);
+  if (m.truncated || m.decode_errors) out.push(`<div class="banner banner-warn">El fichero tiene ${m.truncated} registros cortados y ${m.decode_errors} que no se pudieron leer.</div>`);
+  $("banners").innerHTML = out.join("");
+}
 
-    this.hud.updateInstant(pt);
-    this.trackMap.setCursorPosition(pt);
-    this.multiCharts.setCursorTime(pt.rel_time_s);
+// ---- laps --------------------------------------------------------------------------
+
+function selectLap(lap) {
+  state.selectedLap = lap;
+  tower.render();
+  renderSummary($("summary"), { onClearLap: () => selectLap(null) });
+  map.setLap(lap);
+  history.replaceState(null, "", `#s=${encodeURIComponent(state.sessionId)}${lap && lap.kind === "lap" ? `&lap=${lap.n}` : ""}`);
+  if (lap) {
+    const pad = (lap.t1 - lap.t0) * 0.02;
+    setView(lap.t0 - pad, lap.t1 + pad);
+  } else {
+    setView(0, state.duration);
   }
+  charts.redraw();
+}
 
-  async initSession() {
+function applyLaps(report, message) {
+  state.laps = report;
+  state.selectedLap = null;
+  map.setGate(report.gate);
+  map.setLap(null);
+  tower.render();
+  renderSummary($("summary"), { onClearLap: () => selectLap(null) });
+  charts.redraw();
+  if (message) toast(message);
+}
+
+function pickGate() {
+  if (!layout.mapVisible) toggleMap();
+  map.startPick(async (lat, lon) => {
     try {
-      const session = await fetchCurrentSession();
-      this.loadSession(session);
-    } catch (err) {
-      console.warn("No active session loaded on startup:", err.message);
-    }
-  }
+      const report = await api.setGate(state.sessionId, lat, lon);
+      const n = report.summary.laps;
+      applyLaps(report, n ? `Meta movida: ${n} ${n === 1 ? "vuelta" : "vueltas"}` : "Meta movida: ninguna vuelta completa con esta meta");
+    } catch (err) { toast(err.message, true); }
+  });
+}
 
-  loadSession(session) {
-    if (!session) return;
-    this.sessionData = session;
-    this.points = session.points || [];
+async function autoGate() {
+  try { applyLaps(await api.resetGate(state.sessionId), "Meta automática"); } catch (err) { toast(err.message, true); }
+}
 
-    // 1. Update summary HUD
-    this.hud.updateSessionSummary(session.summary);
+// ---- cursor -> strip, chips, map ------------------------------------------------------
 
-    // 2. Load track on map if GPS data is present
-    if (this.points.length > 0) {
-      const minSpeed = Math.min(...this.points.map((p) => p.speed_kmh));
-      const maxSpeed = session.summary.max_speed_kmh;
-      this.trackMap.loadTrackData(this.points, minSpeed, maxSpeed);
-      this.hud.updateInstant(this.points[0]);
-    }
+let atInflight = false;
+let atPending = null;
 
-    // 3. Update active channel status pills
-    this.updateChannelPills(session.channels);
-
-    // 4. Load multi-channel charts
-    this.multiCharts.loadData(session);
-  }
-
-  updateChannelPills(channels) {
-    if (!channels) return;
-    const pillGps = document.getElementById("pill-ch-gps");
-    const pillAdc = document.getElementById("pill-ch-adc");
-    const pillBms = document.getElementById("pill-ch-bms");
-    const pillInv = document.getElementById("pill-ch-inv");
-
-    if (pillGps) pillGps.classList.toggle("active", Boolean(channels.has_gps));
-    if (pillAdc) pillAdc.classList.toggle("active", Boolean(channels.has_adc));
-    if (pillBms) pillBms.classList.toggle("active", Boolean(channels.has_bms));
-    if (pillInv) pillInv.classList.toggle("active", Boolean(channels.has_inverter));
-  }
-
-  toggleMapVisibility() {
-    this.mapVisible = !this.mapVisible;
-    const mapCollapsible = document.getElementById("map-hud-collapsible");
-    const btnToggle = document.getElementById("btn-toggle-map");
-    const btnText = document.getElementById("btn-toggle-map-text");
-
-    if (mapCollapsible) {
-      mapCollapsible.classList.toggle("collapsed", !this.mapVisible);
-    }
-
-    if (btnText) {
-      btnText.textContent = this.mapVisible ? "Ocultar Mapa" : "Mostrar Mapa";
-    }
-
-    if (btnToggle) {
-      btnToggle.classList.toggle("active", !this.mapVisible);
-    }
-
-    setTimeout(() => {
-      if (this.mapVisible && this.trackMap && this.trackMap.map) {
-        this.trackMap.map.invalidateSize();
-      }
-      this.multiCharts.resize();
-    }, 80);
-  }
-
-  initEventListeners() {
-    // Toggle Map Button
-    const btnToggleMap = document.getElementById("btn-toggle-map");
-    if (btnToggleMap) {
-      btnToggleMap.addEventListener("click", () => this.toggleMapVisibility());
-    }
-
-    // Reset Zoom Button
-    const btnResetZoom = document.getElementById("btn-reset-zoom");
-    if (btnResetZoom) {
-      btnResetZoom.addEventListener("click", () => {
-        this.multiCharts.resetZoom();
-      });
-    }
-
-    // Load sample session button
-    const btnSample = document.getElementById("btn-load-sample");
-    if (btnSample) {
-      btnSample.addEventListener("click", async () => {
-        try {
-          btnSample.disabled = true;
-          const session = await loadSampleSession();
-          this.loadSession(session);
-        } catch (err) {
-          alert(`Error al cargar muestra: ${err.message}`);
-        } finally {
-          btnSample.disabled = false;
-        }
-      });
-    }
-
-    // File input upload
-    const fileInput = document.getElementById("file-input");
-    const btnUpload = document.getElementById("btn-upload");
-
-    if (btnUpload && fileInput) {
-      btnUpload.addEventListener("click", () => fileInput.click());
-
-      fileInput.addEventListener("change", async (e) => {
-        const files = Array.from(e.target.files);
-        if (!files.length) return;
-        await this.handleFilesUpload(files);
-        fileInput.value = "";
-      });
-    }
-
-    // Drag and Drop support
-    const dropOverlay = document.getElementById("drop-overlay");
-    window.addEventListener("dragenter", (e) => {
-      e.preventDefault();
-      if (dropOverlay) dropOverlay.classList.add("active");
-    });
-
-    window.addEventListener("dragover", (e) => {
-      e.preventDefault();
-    });
-
-    window.addEventListener("dragleave", (e) => {
-      if (e.relatedTarget === null && dropOverlay) {
-        dropOverlay.classList.remove("active");
-      }
-    });
-
-    window.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      if (dropOverlay) dropOverlay.classList.remove("active");
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        const files = Array.from(e.dataTransfer.files);
-        await this.handleFilesUpload(files);
-      }
-    });
-
-    // Window resize handler
-    window.addEventListener("resize", () => {
-      this.multiCharts.resize();
-    });
-  }
-
-  async handleFilesUpload(files) {
-    const validFiles = files.filter((f) => {
-      const lower = f.name.toLowerCase();
-      return lower.endsWith(".bin") || lower.endsWith(".csv");
-    });
-
-    if (!validFiles.length) {
-      alert("Por favor selecciona archivos válidos de telemetría (.bin o .csv)");
-      return;
-    }
-
-    try {
-      let session;
-      if (validFiles.length === 1 && validFiles[0].name.toLowerCase().endsWith(".bin")) {
-        session = await uploadSessionFile(validFiles[0]);
-      } else {
-        session = await uploadMultiTelemetryFiles(validFiles);
-      }
-      this.loadSession(session);
-    } catch (err) {
-      alert(`Error al procesar archivos de telemetría: ${err.message}`);
-    }
+async function requestCursorValues(t) {
+  if (!state.sessionId) return;
+  if (atInflight) { atPending = t; return; }
+  atInflight = true;
+  try {
+    const res = await api.at(state.sessionId, t);
+    cursorBar.update(t, res.values);
+    charts.setValues(res.values);
+  } catch { /* the next move retries */ }
+  atInflight = false;
+  if (atPending !== null) {
+    const next = atPending;
+    atPending = null;
+    requestCursorValues(next);
   }
 }
 
-// Bootstrap on DOM ready
-document.addEventListener("DOMContentLoaded", () => {
-  window.app = new TelemetryStudioApp();
+let rafPending = false;
+on("cursor", () => {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    map.setCursor(state.cursorT);
+    requestCursorValues(state.cursorT);
+  });
 });
+
+// ---- visibility -------------------------------------------------------------------------
+
+function applyVisibility() {
+  const has = !!state.sessionId;
+  const rpm = rpmView.open || lapView.open;     // an overlay view replaces the time charts
+  $("btn-rpm").setAttribute("aria-pressed", rpmView.open);
+  $("btn-laps").setAttribute("aria-pressed", lapView.open);
+  $("panels").hidden = rpm;
+  if (rpm) {
+    ["deck", "cursorbar", "btn-add-chart"].forEach((id) => { $(id).hidden = true; });
+    return;
+  }
+  $("deck").hidden = !has;
+  $("deck").classList.toggle("collapsed", !layout.deckVisible);
+  $("deck").classList.toggle("no-map", !layout.mapVisible);
+  $("cursorbar").hidden = !has;
+  $("btn-add-chart").hidden = !has;
+  $("cursorbar").classList.toggle("hidden", !layout.hudVisible);
+  $("btn-deck").setAttribute("aria-pressed", layout.deckVisible);
+  $("btn-map").setAttribute("aria-pressed", layout.mapVisible);
+  $("btn-hud").setAttribute("aria-pressed", layout.hudVisible);
+  setTimeout(() => { map.invalidate(); charts.onResize(); }, 80);
+}
+
+/** Contra rpm view: replaces the time charts until closed (button, P or Esc). */
+function toggleRpm(force) {
+  if (!state.sessionId) return;
+  const open = force ?? !rpmView.open;
+  if (open) { if (lapView.open) lapView.hide(); rpmView.show(); } else rpmView.hide();
+  applyVisibility();
+  if (!open) requestAnimationFrame(() => charts.build());
+}
+
+/** Comparar vueltas view: same idea (button, V or Esc). */
+function toggleLaps(force) {
+  if (!state.sessionId) return;
+  const open = force ?? !lapView.open;
+  if (open) { if (rpmView.open) rpmView.hide(); lapView.show(); } else lapView.hide();
+  applyVisibility();
+  if (!open) requestAnimationFrame(() => charts.build());
+}
+
+function toggle(key) { layout[key] = !layout[key]; saveLayout(); applyVisibility(); }
+function toggleMap() {
+  if (!layout.deckVisible) layout.deckVisible = true;
+  toggle("mapVisible");
+}
+
+// ---- popovers --------------------------------------------------------------------------
+
+function showPopover(pop, anchor, html) {
+  const visible = !pop.hidden;
+  closePopovers();
+  if (visible) return;
+  pop.innerHTML = html;
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = `${r.bottom / tvZoom + 6}px`;
+  pop.style.right = `${Math.max(8, (window.innerWidth - r.right) / tvZoom)}px`;
+  pop.hidden = false;
+}
+
+function closePopovers() {
+  $("panels-menu").hidden = true;
+  $("files-menu").hidden = true;
+  $("picker").hidden = true;
+}
+
+function panelsMenu() {
+  const shown = new Set(charts.panels.map((p) => p.def.id));
+  return layout.order.map((id) => panelDef(id))
+    .filter((p) => p && shown.has(p.id))
+    .map((p) => `<label class="row"><input type="checkbox" data-panel="${p.id}" ${layout.hidden[p.id] ? "" : "checked"}> ${escapeHtml(p.title)}</label>`)
+    .join("") + `<div class="row"><button id="menu-add-chart" class="small">＋ Añadir gráfica</button>
+      <button id="layout-reset" class="small ghost">Restablecer todo</button></div>`;
+}
+
+$("btn-panels").addEventListener("click", (e) => {
+  if (state.sessionId) showPopover($("panels-menu"), e.currentTarget, panelsMenu());
+});
+$("panels-menu").addEventListener("change", (e) => {
+  const id = e.target.dataset.panel;
+  if (id) charts.setHidden(id, !e.target.checked);
+});
+$("panels-menu").addEventListener("click", (e) => {
+  if (e.target.id === "menu-add-chart") {
+    closePopovers();
+    charts.addCustom();
+  }
+  if (e.target.id === "layout-reset") {
+    resetLayout();
+    closePopovers();
+    applyVisibility();
+    charts.build();
+  }
+});
+
+$("btn-files").addEventListener("click", async (e) => {
+  if (!state.sessionId) return;
+  const anchor = e.currentTarget;
+  const id = state.sessionId;
+  const { files } = await api.files(id);
+  showPopover($("files-menu"), anchor,
+    `<div class="row"><a href="${api.zipUrl(id)}" download><b>Descargar todo en un zip</b></a></div>` +
+    files.map((f) => `<div class="row"><a href="${api.fileUrl(id, f.name)}" download>${escapeHtml(f.name)}</a><span class="size">${fmtBytes(f.size_B)}</span></div>`).join("") +
+    `<div class="row dim">Carpeta: AMS_Telemetry/logs/${escapeHtml(id)}</div>`);
+});
+
+// ---- buttons -----------------------------------------------------------------------------
+
+$("btn-sessions").addEventListener("click", () => sessions.open());
+$("btn-add-chart").addEventListener("click", () => charts.addCustom());
+$("btn-deck").addEventListener("click", () => toggle("deckVisible"));
+$("btn-map").addEventListener("click", toggleMap);
+$("btn-hud").addEventListener("click", () => toggle("hudVisible"));
+$("btn-rpm").addEventListener("click", () => toggleRpm());
+$("btn-laps").addEventListener("click", () => toggleLaps());
+$("btn-reset").addEventListener("click", () => (state.selectedLap ? selectLap(null) : charts.resetZoom()));
+$("btn-help").addEventListener("click", () => { $("help").hidden = false; });
+// ---- map: zoom, rotation (kept for every session: same circuit), full screen ----
+
+function setRotation(deg) {
+  map.setRotation(deg);
+  layout.mapRotation = map.rot;
+  saveLayout();
+  $("map-rot0").textContent = `${map.rot}°`;
+}
+
+function toggleMapFull(force) {
+  const full = force ?? !$("map-wrap").classList.contains("full");
+  $("map-wrap").classList.toggle("full", full);
+  $("deck").classList.toggle("map-full", full);
+  $("map-full").textContent = full ? "✕" : "⤢";
+  $("map-full").title = full ? "Salir de pantalla completa (Esc)" : "Mapa a pantalla completa (Esc para volver)";
+  document.body.style.overflow = full ? "hidden" : "";
+  requestAnimationFrame(() => { map.applyGeometry(); map.fit(); });
+}
+
+$("map-zin").addEventListener("click", () => map.zoomBy(0.5));
+$("map-zout").addEventListener("click", () => map.zoomBy(-0.5));
+$("map-rotl").addEventListener("click", () => setRotation(map.rot - 15));
+$("map-rotr").addEventListener("click", () => setRotation(map.rot + 15));
+$("map-rot0").addEventListener("click", () => setRotation(0));
+$("map-straight").addEventListener("click", () => {
+  const gate = state.laps?.gate;
+  if (!gate) { toast("Sin meta: pon una con «Mover meta» o gira con ⟲ ⟳", true); return; }
+  // riding direction at the finish line pointing right; pressed again: pointing left
+  const right = Math.round(90 - gate.heading_deg);
+  const norm = (d) => ((d % 360) + 540) % 360 - 180;
+  setRotation(norm(map.rot) === norm(right) ? right + 180 : right);
+});
+$("map-full").addEventListener("click", () => toggleMapFull());
+let mapResizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(mapResizeTimer);
+  mapResizeTimer = setTimeout(() => map.invalidate(), 120);
+});
+
+$("btn-sat").addEventListener("click", (e) => {
+  const sat = e.currentTarget.getAttribute("aria-pressed") !== "true";
+  e.currentTarget.setAttribute("aria-pressed", sat);
+  map.setSatellite(sat);
+});
+document.querySelectorAll("[data-close]").forEach((b) =>
+  b.addEventListener("click", () => { $(b.dataset.close).hidden = true; }));
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".popover") && !e.target.closest("#btn-panels") && !e.target.closest("#btn-files")
+      && !e.target.closest('[data-act="add"]') && !e.target.closest("#btn-add-chart")) closePopovers();
+});
+
+// ---- keyboard ------------------------------------------------------------------------------
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, select, textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  if (k === "Escape") {
+    if (map.picking) map.stopPick();
+    else if ($("map-wrap").classList.contains("full")) toggleMapFull(false);
+    else if (setupForm.isOpen) setupForm.close();
+    else if (!$("help").hidden) $("help").hidden = true;
+    else if (!$("drawer").hidden) sessions.close();
+    else if (!$("panels-menu").hidden || !$("files-menu").hidden || !$("picker").hidden) closePopovers();
+    else if (rpmView.open) { if (!rpmView.restore()) toggleRpm(false); }
+    else if (lapView.open) { if (!lapView.restore()) toggleLaps(false); }
+    else if (!charts.restore() && state.selectedLap) selectLap(null);
+    return;
+  }
+  if (k === "?") { $("help").hidden = !$("help").hidden; return; }
+  if (k.toLowerCase() === "t") { cycleTv(); return; }
+  if (!state.sessionId) return;
+  const key = k.toLowerCase();
+  if (key === "p") { toggleRpm(); return; }
+  if (key === "v") { toggleLaps(); return; }
+  if (rpmView.open) { if (key === "f") rpmView.maxUnderMouse(); return; }
+  if (lapView.open) { if (key === "f") lapView.maxUnderMouse(); return; }
+  if (key === "m") toggleMap();
+  else if (key === "r") toggle("deckVisible");
+  else if (key === "h") toggle("hudVisible");
+  else if (k === "0") (state.selectedLap ? selectLap(null) : charts.resetZoom());
+  else if (k === "ArrowLeft") { charts.pan(-0.25); e.preventDefault(); }
+  else if (k === "ArrowRight") { charts.pan(0.25); e.preventDefault(); }
+  else if (k === "+" || k === "=") charts.zoomBy(0.5);
+  else if (k === "-" || k === "_") charts.zoomBy(2);
+  else if (key === "f") {
+    const p = charts.panelUnderMouse() || charts.maxPanel;
+    if (p) charts.toggleMax(p);
+  }
+});
+
+/** T: modo tele off -> 150 -> 175 -> 200 % -> off. Reloads the page (the
+ *  scale is set before the charts load, js/tv_boot.js); the hash keeps the
+ *  session and view. */
+function cycleTv() {
+  const steps = [1, 1.5, 1.75, 2];
+  const next = steps[(steps.indexOf(tvZoom) + 1) % steps.length];
+  const url = new URL(location.href);
+  if (next === 1) url.searchParams.delete("tv"); else url.searchParams.set("tv", String(Math.round(next * 100)));
+  location.replace(url);
+}
+
+// ---- drag & drop anywhere -------------------------------------------------------------------
+
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => {
+  if ([...(e.dataTransfer?.types || [])].includes("Files")) { dragDepth++; $("drop-overlay").hidden = false; }
+});
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("drop-overlay").hidden = true; } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  $("drop-overlay").hidden = true;
+  const file = e.dataTransfer?.files?.[0];
+  if (file) sessions.upload(file);
+});
+
+// ---- toast ------------------------------------------------------------------------------------
+
+let toastTimer = null;
+function toast(message, error = false) {
+  const el = $("toast");
+  el.textContent = message;
+  el.className = "toast" + (error ? " error" : "");
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, error ? 7000 : 3500);
+}
+
+// ---- start ------------------------------------------------------------------------------------
+
+(async function start() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const fromHash = params.get("s");
+  if (fromHash) {
+    await openSession(fromHash);
+    const lapN = params.get("lap");                // #s=<id>&lap=3 opens on that lap
+    const lap = lapN && state.laps?.laps.find((l) => l.kind === "lap" && String(l.n) === lapN);
+    if (lap) selectLap(lap);
+    if (params.get("v") === "rpm") toggleRpm(true);   // #s=<id>&v=rpm opens the Contra rpm view
+    if (params.get("v") === "laps") toggleLaps(true); // #s=<id>&v=laps opens Comparar vueltas
+    if (params.get("v") === "sessions") sessions.open();   // #s=<id>&v=sessions opens the sessions page
+    return;
+  }
+  try {
+    const { sessions: list, loose } = await api.sessions();
+    if (list.length) await openSession(list[0].id);
+    else if (loose.length) sessions.open();
+  } catch (err) {
+    toast(`No hay conexión con el visor: ${err.message}`, true);
+  }
+})();

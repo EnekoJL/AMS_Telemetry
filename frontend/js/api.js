@@ -1,59 +1,59 @@
-/**
- * API client for AMS Telemetry Studio backend.
- */
-
-const BASE_URL = window.location.origin;
-
-export async function fetchCurrentSession() {
-  const response = await fetch(`${BASE_URL}/api/sessions/current`);
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || `HTTP ${response.status}`);
+// HTTP calls to the AMS Viewer backend.
+async function json(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) {
+    let detail = "";
+    try { detail = (await r.json()).detail; } catch { /* not JSON */ }
+    if (Array.isArray(detail)) detail = detail.map((d) => `${(d.loc || []).slice(-1)[0] ?? ""}: ${d.msg}`).join("; ");
+    throw new Error(detail || `HTTP ${r.status}`);
   }
-  return await response.json();
+  return r.json();
 }
 
-export async function uploadSessionFile(file) {
-  const formData = new FormData();
-  formData.append("file", file);
+const base = (id) => `/api/sessions/${encodeURIComponent(id)}`;
 
-  const response = await fetch(`${BASE_URL}/api/sessions/upload`, {
-    method: "POST",
-    body: formData,
-  });
+export const api = {
+  sessions: () => json("/api/sessions"),
+  meta: (id) => json(base(id)),
+  track: (id) => json(`${base(id)}/track`),
+  files: (id) => json(`${base(id)}/files`),
+  fileUrl: (id, name) => `${base(id)}/files/${encodeURIComponent(name)}`,
+  zipUrl: (id) => `${base(id)}/zip`,
+  series: (id, ids, t0, t1, n, signal) =>
+    json(`${base(id)}/series?` + new URLSearchParams({ ch: ids.join(","), t0, t1, n }), { signal }),
+  at: (id, t, signal) => json(`${base(id)}/at?t=${t}`, { signal }),
+  laps: (id) => json(`${base(id)}/laps`),
+  pulls: (id) => json(`${base(id)}/pulls`),
+  lapCompare: (id, ref) => json(`${base(id)}/lapcompare` + (ref === null || ref === undefined ? "" : `?ref=${ref}`)),
+  setups: () => json("/api/setups"),
+  setSetup: (id, body) => json(`${base(id)}/setup`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }),
+  setGate: (id, lat, lon) => json(`${base(id)}/gate`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat, lon }),
+  }),
+  resetGate: (id) => json(`${base(id)}/gate`, { method: "DELETE" }),
+  importLoose: (name) => json("/api/sessions/import", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+  }),
 
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Upload failed (HTTP ${response.status})`);
-  }
-  return await response.json();
-}
-
-export async function uploadMultiTelemetryFiles(files) {
-  const formData = new FormData();
-  for (const f of files) {
-    formData.append("files", f);
-  }
-
-  const response = await fetch(`${BASE_URL}/api/telemetry/upload`, {
-    method: "POST",
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Upload failed (HTTP ${response.status})`);
-  }
-  return await response.json();
-}
-
-export async function loadSampleSession() {
-  const response = await fetch(`${BASE_URL}/api/sessions/load-sample`, {
-    method: "POST",
-  });
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || `HTTP ${response.status}`);
-  }
-  return await response.json();
-}
+  /** Upload with progress (0..1 while sending; the server then decodes). */
+  upload(file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/sessions");
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.upload.onload = () => onProgress(1);
+      xhr.onload = () => {
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch { /* empty */ }
+        if (xhr.status < 300) resolve(body);
+        else reject(new Error(body.detail || `HTTP ${xhr.status}`));
+      };
+      xhr.onerror = () => reject(new Error("Error de red"));
+      const form = new FormData();
+      form.append("file", file);
+      xhr.send(form);
+    });
+  },
+};

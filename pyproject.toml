@@ -1,35 +1,15 @@
-[build-system]
-requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "ams-telemetry"
-version = "0.1.0"
-description = "Professional Motorsport Telemetry Studio & Hexagonal Binary Log Parser for AMS Black-Box"
-readme = "README.md"
+version = "2.0.0"  # 2.0.0: viewer taken from Testing_FK1 (FK1_Viewer 1.2.0)
+description = "AMS SD log parser and local web viewer for the recordings (.bin)"
 requires-python = ">=3.10"
-dependencies = [
-    "fastapi>=0.110.0",
-    "uvicorn>=0.28.0",
-    "python-multipart>=0.0.9",
-    "pydantic>=2.0.0",
-]
+dependencies = ["fastapi>=0.110", "uvicorn>=0.28", "python-multipart>=0.0.9", "numpy>=1.24"]
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=8.0.0",
-    "httpx>=0.27.0",
-]
-
-[project.scripts]
-ams-parser = "AMS_Parser.main:main"
-AMS_Parser = "AMS_Parser.main:main"
-ams-telemetry = "ams_telemetry_studio.app:main"
-AMS_Telemetry = "ams_telemetry_studio.app:main"
-
-[tool.setuptools.packages.find]
-where = ["src"]
+test = ["pytest>=7", "httpx>=0.27"]
 
 [tool.pytest.ini_options]
+pythonpath = ["src", "tests/parser"]
 testpaths = ["tests"]
-pythonpath = ["src", "."]
+markers = ["slow: long synthetic ride (run with -m slow)"]
+addopts = "-m 'not slow'"

@@ -1,0 +1,262 @@
+"""Session folders under logs/: one per uploaded .bin.
+
+    logs/YYYY-MM-DD_HH-MM-SS[_N]/
+        <original>.bin       the recording, as uploaded
+        <table>.csv          every table AMS_Parser decodes
+        summary.txt          the AMS_Parser summary
+        session.json         metadata (this module)
+        .cache/arrays.npz    numpy arrays for the viewer (data.py)
+
+The date comes from the first GPS fix, else from the file name
+(YYYYMMDD_HHMMSS.bin, as the firmware names it), else the upload time (UTC).
+"""
+
+import csv
+import hashlib
+import json
+import re
+import shutil
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
+
+from AMS_Parser.convert import convert
+from AMS_Parser.main import format_summary
+
+SESSION_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(_\d+)?$")
+# What the user says about the bike for a recording (session.json "setup").
+# CONFIG_FIELDS describe the machine; name and notes only this recording.
+CONFIG_FIELDS = ("crown", "dcf", "ls_uH", "sat_pct", "im_min_A", "mod_max_pct", "torque_cmd_Nm")
+SETUP_FIELDS = ("name", "notes") + CONFIG_FIELDS
+NAME_DATE_RE = re.compile(r"(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})")
+SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]")
+INCOMING = ".incoming"
+CHUNK_B = 1 << 20
+VIEWER_VERSION = "0.1.0"
+
+
+class StoreError(Exception):
+    """Error with an HTTP status for the API (400 bad input, 404, 413)."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def sanitize_filename(name: str) -> str:
+    """Base name only, [A-Za-z0-9._-], at most 80 characters, must end in .bin."""
+    base = Path((name or "").replace("\\", "/")).name
+    safe = SAFE_NAME_RE.sub("_", base).lstrip(".")
+    if not safe.lower().endswith(".bin") or len(safe) <= 4:
+        raise StoreError(400, "Solo se aceptan grabaciones .bin")
+    if len(safe) > 80:
+        safe = safe[:76] + ".bin"
+    return safe
+
+
+def _date_from_gps(gps_csv: Path) -> Optional[datetime]:
+    if not gps_csv.is_file():
+        return None
+    with open(gps_csv, newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            if row.get("fix_valid") == "1" and row.get("utc_iso"):
+                try:
+                    return datetime.strptime(row["utc_iso"][:19], "%Y-%m-%dT%H:%M:%S")
+                except ValueError:
+                    return None
+    return None
+
+
+def _date_from_name(name: str) -> Optional[datetime]:
+    m = NAME_DATE_RE.search(name)
+    if not m:
+        return None
+    try:
+        return datetime(*(int(g) for g in m.groups()))
+    except ValueError:
+        return None
+
+
+class Store:
+    def __init__(self, logs_root: Path, max_upload_B: int = 512 << 20,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
+        self.root = Path(logs_root)
+        self.max_upload_B = max_upload_B
+        self._now = now
+        self._lock = threading.Lock()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    # ---- lookup ---------------------------------------------------------------
+
+    def session_dir(self, session_id: str) -> Path:
+        if not SESSION_ID_RE.match(session_id or ""):
+            raise StoreError(404, "Sesión no encontrada")
+        path = (self.root / session_id).resolve()
+        if path.parent != self.root.resolve() or not (path / "session.json").is_file():
+            raise StoreError(404, "Sesión no encontrada")
+        return path
+
+    def meta(self, session_id: str) -> Dict[str, object]:
+        return json.loads((self.session_dir(session_id) / "session.json").read_text(encoding="utf-8"))
+
+    def update_meta(self, session_id: str, key: str, value: object) -> Dict[str, object]:
+        """Sets (or with value None removes) one key of session.json."""
+        path = self.session_dir(session_id) / "session.json"
+        with self._lock:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            if value is None:
+                meta.pop(key, None)
+            else:
+                meta[key] = value
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            tmp.replace(path)
+        return meta
+
+    # ---- bike setup (name, crown, Sevcon DCF and parameters, notes) ---------------
+
+    def set_setup(self, session_id: str, setup: Dict[str, object]) -> Dict[str, object]:
+        """Stores the user's description of the bike for this recording in
+        session.json ("setup"). Empty fields are dropped; an empty setup removes
+        it. The recording files are never touched."""
+        clean = {k: v for k, v in setup.items() if k in SETUP_FIELDS and v not in (None, "")}
+        if clean:
+            clean["edited_at"] = self._now().isoformat(timespec="seconds")
+        return self.update_meta(session_id, "setup", clean or None)
+
+    def setups(self) -> List[Dict[str, object]]:
+        """Distinct bike configurations used so far (no name / notes), newest
+        session first, each with how many sessions used it."""
+        seen: Dict[tuple, Dict[str, object]] = {}
+        for meta in self._sessions():
+            setup = meta.get("setup") or {}
+            config = {k: setup[k] for k in CONFIG_FIELDS if k in setup}
+            if not config:
+                continue
+            key = tuple(sorted(config.items()))
+            if key in seen:
+                seen[key]["sessions"] += 1
+            else:
+                seen[key] = {**config, "sessions": 1, "last_session": meta.get("id")}
+        return list(seen.values())
+
+    def file_path(self, session_id: str, name: str) -> Path:
+        folder = self.session_dir(session_id)
+        if name not in self.list_files(session_id):
+            raise StoreError(404, "Fichero no encontrado")
+        return folder / name
+
+    def list_files(self, session_id: str) -> List[str]:
+        folder = self.session_dir(session_id)
+        return sorted(p.name for p in folder.iterdir() if p.is_file())
+
+    def _sessions(self) -> List[Dict[str, object]]:
+        out = []
+        for meta_path in self.root.glob("*/session.json"):
+            if SESSION_ID_RE.match(meta_path.parent.name):
+                try:
+                    out.append(json.loads(meta_path.read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    continue
+        return sorted(out, key=lambda m: str(m.get("id")), reverse=True)
+
+    def list(self) -> Dict[str, list]:
+        sessions = self._sessions()
+        known = {(m.get("source_name"), m.get("size_B")) for m in sessions}
+        loose = []
+        for path in sorted(self.root.glob("*.bin")):
+            size = path.stat().st_size
+            if (path.name, size) not in known:
+                loose.append({"name": path.name, "size_B": size,
+                              "mtime": datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")})
+        keys = ("id", "start_utc", "date_source", "duration_s", "sim_data", "fw_version", "source_name",
+                "size_B", "lost_records", "setup", "pulls_n", "energy")
+        return {"sessions": [{k: m.get(k) for k in keys} for m in sessions], "loose": loose}
+
+    # ---- create -----------------------------------------------------------------
+
+    def create(self, filename: str, stream: BinaryIO) -> Tuple[str, bool]:
+        """Stores and decodes an uploaded recording. Returns (session id, existed)."""
+        name = sanitize_filename(filename)
+        work = self.root / INCOMING / uuid.uuid4().hex
+        work.mkdir(parents=True)
+        try:
+            bin_path = work / name
+            digest, size = self._copy(stream, bin_path)
+            existing = self._find_by_hash(digest)
+            if existing:
+                return existing, True
+            return self._decode_and_place(work, bin_path, digest, size), False
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def import_loose(self, name: str) -> Tuple[str, bool]:
+        """Imports a .bin lying directly in logs/ (copied, the original stays)."""
+        loose = {item["name"] for item in self.list()["loose"]}
+        if name not in loose:
+            raise StoreError(404, "Grabación no encontrada")
+        with open(self.root / name, "rb") as handle:
+            return self.create(name, handle)
+
+    def _copy(self, stream: BinaryIO, dest: Path) -> Tuple[str, int]:
+        sha = hashlib.sha256()
+        size = 0
+        with open(dest, "wb") as out:
+            while True:
+                chunk = stream.read(CHUNK_B)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > self.max_upload_B:
+                    raise StoreError(413, f"Fichero demasiado grande (máx. {self.max_upload_B >> 20} MiB)")
+                sha.update(chunk)
+                out.write(chunk)
+        if size == 0:
+            raise StoreError(400, "Fichero vacío")
+        return sha.hexdigest(), size
+
+    def _find_by_hash(self, digest: str) -> Optional[str]:
+        for meta in self._sessions():
+            if meta.get("sha256") == digest:
+                return str(meta["id"])
+        return None
+
+    def _decode_and_place(self, work: Path, bin_path: Path, digest: str, size: int) -> str:
+        try:
+            result = convert(bin_path, work)
+        except (OSError, ValueError) as exc:
+            raise StoreError(400, f"No se pudo decodificar: {exc}") from exc
+        if result.audit.records == 0 or (result.file_header is None and not result.rows_per_table):
+            raise StoreError(400, "No parece una grabación del AMS (ningún registro válido)")
+
+        start, source = _date_from_gps(work / "gps.csv"), "gps"
+        if start is None:
+            start, source = _date_from_name(bin_path.name), "filename"
+        if start is None:
+            start, source = self._now().replace(tzinfo=None), "upload"
+
+        (work / "summary.txt").write_text(format_summary(result, Path(bin_path.name)) + "\n", encoding="utf-8")
+        hdr = result.file_header or {}
+        meta = {
+            "id": None, "source_name": bin_path.name, "size_B": size, "sha256": digest,
+            "uploaded_at": self._now().isoformat(timespec="seconds"),
+            "start_utc": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "date_source": source,
+            "duration_s": round(result.duration_s, 3), "sim_data": result.sim_data,
+            "fw_version": hdr.get("fw_version"), "debug_build": bool(hdr.get("debug_build")),
+            "format_version": hdr.get("format_version"),
+            "records": result.audit.records, "lost_records": result.audit.lost_records,
+            "seq_gaps": len(result.audit.seq_gaps), "truncated": result.audit.truncated,
+            "decode_errors": result.decode_errors, "rows_per_table": result.rows_per_table,
+            "viewer_version": VIEWER_VERSION,
+        }
+        base = start.strftime("%Y-%m-%d_%H-%M-%S")
+        with self._lock:
+            session_id, n = base, 2
+            while (self.root / session_id).exists():
+                session_id, n = f"{base}_{n}", n + 1
+            meta["id"] = session_id
+            (work / "session.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            work.rename(self.root / session_id)
+        return session_id

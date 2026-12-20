@@ -1,308 +1,164 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AMS Telemetry Studio — Motorsport Analytics</title>
-
-  <!-- Vendor CSS (Local) -->
-  <link rel="stylesheet" href="/static/vendor/leaflet.css" />
-  <link rel="stylesheet" href="/static/vendor/uPlot.min.css" />
-
-  <!-- Studio Custom Motorsport CSS -->
-  <link rel="stylesheet" href="/static/css/studio.css?v=2.1" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AMS Telemetría</title>
+  <link rel="preload" href="vendor/fonts/ibm-plex-sans-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="js/tv_boot.js"></script>
+  <link rel="stylesheet" href="vendor/uPlot.min.css">
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="css/viewer.css">
 </head>
 <body>
-  <div class="studio-app">
-    <!-- TOP HEADER -->
-    <header class="top-header">
-      <div class="brand-section">
-        <div class="brand-logo">
-          AMS TELEMETRY STUDIO
-          <span class="badge-tag">STM32 BLACK-BOX</span>
-        </div>
+  <header class="bar">
+    <a class="brand" href="#" title="AMS Telemetría">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 13.5h6.2L9 22l10-12.2h-6.4L13.5 2z" fill="#ff7a1a"/></svg>
+      <span class="brand-name">AMS</span><span class="brand-sub">Telemetría</span>
+    </a>
+    <div id="session-info" class="session"></div>
+    <nav class="actions">
+      <button id="btn-sessions" class="ghost">Sesiones</button>
+      <label class="btn btn-hv" title="Abrir una grabación .bin de la SD">Subir grabación<input id="file-input" type="file" accept=".bin" hidden></label>
+      <span class="vsep"></span>
+      <div class="seg" role="group" aria-label="Vistas">
+        <button id="btn-deck" aria-pressed="true" title="Resumen, mapa y vueltas (R)">Resumen</button>
+        <button id="btn-map" aria-pressed="true" title="Mapa (M)">Mapa</button>
+        <button id="btn-hud" aria-pressed="true" title="Valores en el cursor (H)">Valores</button>
       </div>
+      <button id="btn-laps" class="ghost" aria-pressed="false" title="Vueltas superpuestas contra los metros desde la meta (V)">Comparar vueltas</button>
+      <button id="btn-rpm" class="ghost" aria-pressed="false" title="Pasadas a fondo contra rpm, para comparar Ls / mapas (P)">Contra rpm</button>
+      <button id="btn-panels" class="ghost" title="Elegir y ordenar gráficas">Gráficas</button>
+      <button id="btn-reset" class="ghost" title="Ver toda la sesión (0 o doble clic)">Ver todo</button>
+      <button id="btn-files" class="ghost" title="Descargar CSV, .bin o zip">Descargas</button>
+      <button id="btn-help" class="ghost" title="Atajos de teclado (?)">?</button>
+    </nav>
+  </header>
 
-      <!-- SESSION SUMMARY CHIPS -->
-      <div class="session-chips">
-        <div class="chip">
-          <span class="chip-label">Sesión</span>
-          <span class="chip-value" id="chip-session-name">—</span>
+  <div id="banners" class="banners"></div>
+  <div id="upload-bar" class="upload-bar" hidden><div class="upload-fill"></div><span class="upload-text"></span></div>
+
+  <main id="main" class="main">
+    <section id="deck" class="deck" hidden>
+      <aside id="summary" class="summary"></aside>
+      <div id="map-wrap" class="map-wrap">
+        <div id="map" class="map"></div>
+        <div id="pick-hint" class="pick-hint" hidden>Haz clic en la trazada donde está la meta. Esc cancela.</div>
+        <div class="map-zoom">
+          <button id="map-zin" class="small" title="Acercar">+</button>
+          <button id="map-zout" class="small" title="Alejar">−</button>
         </div>
-        <div class="chip">
-          <span class="chip-label">Duración</span>
-          <span class="chip-value" id="chip-duration">—</span>
+        <div class="map-tools">
+          <span id="sat-status" class="muted small"></span>
+          <div class="seg">
+            <button id="map-rotl" class="small" title="Girar 15° a la izquierda">⟲</button>
+            <button id="map-rot0" class="small" title="Norte arriba">0°</button>
+            <button id="map-rotr" class="small" title="Girar 15° a la derecha">⟳</button>
+          </div>
+          <button id="map-straight" class="small" title="Girar para que la recta de meta quede horizontal (otra vez: al revés)">Meta horizontal</button>
+          <button id="btn-sat" class="small" aria-pressed="false" title="Fondo satélite (necesita internet)">Satélite</button>
+          <button id="map-full" class="small" title="Mapa a pantalla completa (Esc para volver)">⤢</button>
         </div>
-        <div class="chip">
-          <span class="chip-label">Distancia</span>
-          <span class="chip-value" id="chip-distance">—</span>
-        </div>
-        <div class="chip">
-          <span class="chip-label">Vel. Punta</span>
-          <span class="chip-value accent" id="chip-max-speed">—</span>
-        </div>
-        <div class="chip">
-          <span class="chip-label">Vel. Media</span>
-          <span class="chip-value" id="chip-avg-speed">—</span>
-        </div>
-        <div class="chip">
-          <span class="chip-label">Muestras</span>
-          <span class="chip-value" id="chip-points">—</span>
-        </div>
+        <div id="map-attrib" class="map-attrib" hidden>Imagen © Esri, Maxar, Earthstar Geographics</div>
+        <div id="speed-legend" class="speed-legend" hidden></div>
+        <div id="no-track" class="empty-note" hidden>Esta grabación no tiene posición GPS válida</div>
       </div>
-
-      <!-- HEADER ACTION CONTROLS -->
-      <div class="header-actions">
-        <!-- TOGGLE MAP BUTTON (COLLAPSE / EXPAND) -->
-        <button class="btn btn-toggle-map" id="btn-toggle-map" title="Mostrar u ocultar el panel del trazado y HUD satélite">
-          <span class="btn-icon">🗺️</span>
-          <span id="btn-toggle-map-text">Ocultar Mapa</span>
-        </button>
-        <button class="btn" id="btn-reset-zoom" title="Restablecer el zoom a escala completa en todas las gráficas">
-          Restablecer Zoom
-        </button>
-        <button class="btn" id="btn-load-sample" title="Cargar sesión de referencia de Motorland Aragón">
-          Muestra Aragón
-        </button>
-        <button class="btn btn-primary" id="btn-upload" title="Subir archivo .bin de la microSD o CSVs de telemetría">
-          Cargar Archivos (.BIN / .CSV)
-        </button>
-        <input type="file" id="file-input" accept=".bin,.csv" multiple style="display: none;" />
+      <aside id="tower" class="tower"></aside>
+    </section>
+    <div id="cursorbar" class="cursorbar" hidden></div>
+    <section id="panels" class="panels"></section>
+    <button id="btn-add-chart" class="add-chart" hidden>＋ Añadir una gráfica con los datos que elijas</button>
+    <section id="rpm-view" class="rpm-view" hidden>
+      <aside class="rpm-side">
+        <div class="rpm-side-head"><h3>Pasadas a fondo</h3>
+          <button id="rpm-fold" class="small ghost" title="Plegar / desplegar esta columna">◀</button></div>
+        <div class="rpm-side-body">
+          <div id="rpm-list"></div>
+          <select id="rpm-add" class="rpm-add"></select>
+          <p class="rpm-help">Una pasada = gas ≥ 90 % durante 1 s mientras suben las rpm. Cada color es una pasada.
+            Compara a Vbat parecida y mira la tabla: gana la Ls con más Nm/A sin vibrar (doc, sección 5.2).
+            Ponle nombre y configuración a cada sesión con ✎.</p>
+        </div>
+      </aside>
+      <div class="rpm-main">
+        <div id="rpm-table" class="rpm-table"></div>
+        <div id="rpm-hint" class="rpm-hint"></div>
+        <div id="rpm-charts" class="panels"></div>
       </div>
-    </header>
-
-    <!-- UNIFIED DASHBOARD WORKSPACE (SINGLE VIEW WITH COLLAPSIBLE MAP) -->
-    <main class="workspace-unified">
-      <!-- 1. COLLAPSIBLE MAP & HUD SECTION -->
-      <section class="map-hud-collapsible" id="map-hud-collapsible">
-        <div id="track-map"></div>
-
-        <!-- TELEMETRY HUD SIDEBAR -->
-        <aside class="telemetry-hud">
-          <div class="hud-panel-title">
-            <span>Telemetría en Vivo</span>
-            <div class="live-dot" title="Sincronizado a 60 FPS"></div>
-          </div>
-
-          <!-- PRIMARY SPEED GAUGE -->
-          <div class="gauge-card-big">
-            <div class="metric-cell-label">Velocidad Instantánea</div>
-            <div style="display: flex; align-items: baseline;">
-              <span class="gauge-val-big" id="hud-speed-kmh">0.0</span>
-              <span class="gauge-unit">km/h</span>
-            </div>
-            <div class="gauge-subvalue" id="hud-speed-ms">0.0 m/s</div>
-          </div>
-
-          <!-- DIGITAL METRICS GRID -->
-          <div class="hud-metrics-grid">
-            <div class="metric-cell">
-              <div class="metric-cell-label">Distancia Recorrida</div>
-              <div class="metric-cell-value" id="hud-dist" style="color: var(--accent-pink);">0 m</div>
-            </div>
-            <div class="metric-cell">
-              <div class="metric-cell-label">Aceleración Long.</div>
-              <div class="metric-cell-value" id="hud-accel">0.00 G</div>
-            </div>
-            <div class="metric-cell">
-              <div class="metric-cell-label">Rumbo / Heading</div>
-              <div class="metric-cell-value" id="hud-course">0° (N)</div>
-            </div>
-            <div class="metric-cell">
-              <div class="metric-cell-label">Hora UTC (GPS)</div>
-              <div class="metric-cell-value" id="hud-utc" style="font-size: 13px;">—</div>
-            </div>
-          </div>
-
-          <!-- SPEED GRADIENT LEGEND -->
-          <div class="speed-legend-box">
-            <div class="metric-cell-label">Gradiente de Velocidad en Trazado</div>
-            <div class="legend-bar"></div>
-            <div class="legend-labels">
-              <span>Lenta / Frenada</span>
-              <span>Media</span>
-              <span>Punta / Recta</span>
-            </div>
-          </div>
-        </aside>
-      </section>
-
-      <!-- 2. STACKED MULTI-CHANNEL TELEMETRY SECTION -->
-      <section class="telemetry-charts-section" id="telemetry-charts-section">
-        <!-- CHANNEL STATUS BAR -->
-        <div class="charts-status-bar">
-          <div class="channel-status-pills">
-            <span class="pill-label">Canales en Sesión:</span>
-            <span class="ch-status-pill" id="pill-ch-gps">GPS (0x30)</span>
-            <span class="ch-status-pill" id="pill-ch-adc">ADC Sensores (0x20)</span>
-            <span class="ch-status-pill" id="pill-ch-bms">BMS Batería (0x40)</span>
-            <span class="ch-status-pill" id="pill-ch-inv">Inversor CAN (0x10)</span>
-          </div>
-
-          <div class="charts-toolbar-right">
-            <span class="zoom-hint">Arrastra con el ratón en cualquier gráfica para hacer Zoom temporal sincronizado (pre-cuadrado verde)</span>
-          </div>
+    </section>
+    <section id="lap-view" class="rpm-view lap-view" hidden>
+      <aside class="rpm-side">
+        <div class="rpm-side-head"><h3>Vueltas</h3>
+          <button id="lap-fold" class="small ghost" title="Plegar / desplegar esta columna">◀</button></div>
+        <div class="rpm-side-body">
+          <div id="lap-list"></div>
+          <div id="lap-map" class="lap-map"></div>
+          <p class="rpm-help">Cada color es una vuelta; la gruesa es la referencia (botón <b>ref.</b> para cambiarla).
+            Arrastra en una gráfica para ampliar un tramo, doble clic para ver la vuelta entera.
+            En la primera gráfica: si la línea sube, esa vuelta pierde tiempo en ese tramo; si baja, gana.</p>
         </div>
+      </aside>
+      <div class="rpm-main">
+        <div id="lap-table" class="rpm-table"></div>
+        <div id="lap-hint" class="rpm-hint"></div>
+        <div id="lap-charts" class="panels"></div>
+      </div>
+    </section>
+    <div id="welcome" class="welcome">
+      <h1>AMS <span>Telemetría</span></h1>
+      <p>Arrastra aquí una grabación <b>.bin</b> de la SD o pulsa <b>Subir grabación</b>.
+         Las sesiones ya guardadas están en <b>Sesiones</b>.</p>
+    </div>
+  </main>
 
-        <!-- STACKED CHARTS CONTAINER -->
-        <div class="charts-scroll-container">
-          <!-- STACKED CHART 1: DYNAMICS -->
-          <div class="telemetry-card" id="card-dynamics">
-            <div class="telemetry-card-header">
-              <div class="card-title-group">
-                <span class="card-title">1. Dinámica</span>
-                <span class="chart-channel-pill">VELOCIDAD GPS + RPM INVERSOR</span>
-              </div>
-              <div class="card-readouts-group">
-                <div class="readout-item">
-                  <span class="readout-label">Velocidad:</span>
-                  <span class="readout-val" id="readout-speed" style="color: var(--accent-green);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Motor:</span>
-                  <span class="readout-val" id="readout-rpm" style="color: var(--accent-pink);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Par:</span>
-                  <span class="readout-val" id="readout-torque" style="color: var(--accent-yellow);">—</span>
-                </div>
-                <button class="btn-card-maximize" data-chart="dynamics" title="Maximizar / Restaurar gráfico" aria-label="Maximizar">
-                  <svg class="icon-maximize" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none">
-                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
-                  </svg>
-                  <span class="btn-maximize-text">Maximizar</span>
-                </button>
-              </div>
-            </div>
-            <div class="telemetry-card-body">
-              <div id="plot-dynamics" class="chart-render-target"></div>
-            </div>
-          </div>
+  <aside id="drawer" class="drawer drawer-wide" hidden>
+    <header><h2>Sesiones</h2>
+      <div class="sess-filters">
+        <input id="sess-q" type="search" placeholder="Buscar nombre, DCF, notas…">
+        <select id="sess-day"></select>
+        <select id="sess-crown"></select>
+        <select id="sess-ls"></select>
+      </div>
+      <button class="close" data-close="drawer" aria-label="Cerrar">✕</button></header>
+    <div class="drawer-body">
+      <div id="session-table" class="session-table"></div>
+      <div id="dropzone" class="dropzone">Suelta aquí una grabación <b>.bin</b> o haz clic para elegirla</div>
+      <h3>Grabaciones sin importar (AMS_Telemetry/logs)</h3>
+      <ul id="loose-list" class="session-list"></ul>
+    </div>
+  </aside>
+  <div id="setup-modal" class="modal" hidden></div>
 
-          <!-- STACKED CHART 2: SUSPENSIONS -->
-          <div class="telemetry-card" id="card-suspension">
-            <div class="telemetry-card-header">
-              <div class="card-title-group">
-                <span class="card-title">2. Suspensiones</span>
-                <span class="chart-channel-pill">ADC LINEAR POTS (0x20)</span>
-              </div>
-              <div class="card-readouts-group">
-                <div class="readout-item">
-                  <span class="readout-label">Horquilla Delantera:</span>
-                  <span class="readout-val" id="readout-fork" style="color: var(--accent-green);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Amortiguador Trasero:</span>
-                  <span class="readout-val" id="readout-shock" style="color: #ff8800;">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Línea 12V:</span>
-                  <span class="readout-val" id="readout-batt12" style="color: var(--text-muted);">—</span>
-                </div>
-                <button class="btn-card-maximize" data-chart="suspension" title="Maximizar / Restaurar gráfico" aria-label="Maximizar">
-                  <svg class="icon-maximize" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none">
-                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
-                  </svg>
-                  <span class="btn-maximize-text">Maximizar</span>
-                </button>
-              </div>
-            </div>
-            <div class="telemetry-card-body">
-              <div id="plot-suspension" class="chart-render-target"></div>
-            </div>
-          </div>
+  <div id="panels-menu" class="popover" hidden></div>
+  <div id="files-menu" class="popover" hidden></div>
+  <div id="picker" class="popover picker" hidden></div>
 
-          <!-- STACKED CHART 3: BMS HV BATTERY -->
-          <div class="telemetry-card" id="card-battery">
-            <div class="telemetry-card-header">
-              <div class="card-title-group">
-                <span class="card-title">3. Batería</span>
-                <span class="chart-channel-pill">LTC6813 SPI (0x40)</span>
-              </div>
-              <div class="card-readouts-group">
-                <div class="readout-item">
-                  <span class="readout-label">Tensión Pack:</span>
-                  <span class="readout-val" id="readout-pack-v" style="color: var(--accent-green);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Corriente Pack:</span>
-                  <span class="readout-val" id="readout-pack-i" style="color: var(--accent-pink);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">SoC:</span>
-                  <span class="readout-val" id="readout-soc" style="color: var(--text-bright);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Celdas Min / Max:</span>
-                  <span class="readout-val" id="readout-cell-min" style="color: var(--text-muted);">—</span>
-                  <span style="color: var(--text-muted);">/</span>
-                  <span class="readout-val" id="readout-cell-max" style="color: var(--text-muted);">—</span>
-                </div>
-                <button class="btn-card-maximize" data-chart="battery" title="Maximizar / Restaurar gráfico" aria-label="Maximizar">
-                  <svg class="icon-maximize" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none">
-                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
-                  </svg>
-                  <span class="btn-maximize-text">Maximizar</span>
-                </button>
-              </div>
-            </div>
-            <div class="telemetry-card-body">
-              <div id="plot-battery" class="chart-render-target"></div>
-            </div>
-          </div>
-
-          <!-- STACKED CHART 4: THERMALS -->
-          <div class="telemetry-card" id="card-thermals">
-            <div class="telemetry-card-header">
-              <div class="card-title-group">
-                <span class="card-title">4. Temperaturas</span>
-                <span class="chart-channel-pill">MOT / INV / BMS / STM32</span>
-              </div>
-              <div class="card-readouts-group">
-                <div class="readout-item">
-                  <span class="readout-label">Motor:</span>
-                  <span class="readout-val" id="readout-temp-mot" style="color: var(--accent-pink);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Inversor:</span>
-                  <span class="readout-val" id="readout-temp-inv" style="color: #ff8800;">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">Batería Máx:</span>
-                  <span class="readout-val" id="readout-temp-bms" style="color: var(--accent-yellow);">—</span>
-                </div>
-                <div class="readout-item">
-                  <span class="readout-label">MCU STM32:</span>
-                  <span class="readout-val" id="readout-temp-mcu" style="color: var(--accent-green);">—</span>
-                </div>
-                <button class="btn-card-maximize" data-chart="thermals" title="Maximizar / Restaurar gráfico" aria-label="Maximizar">
-                  <svg class="icon-maximize" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none">
-                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
-                  </svg>
-                  <span class="btn-maximize-text">Maximizar</span>
-                </button>
-              </div>
-            </div>
-            <div class="telemetry-card-body">
-              <div id="plot-thermals" class="chart-render-target"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <!-- DRAG & DROP OVERLAY -->
-    <div class="drop-overlay" id="drop-overlay">
-      <div class="drop-icon">&#8681;</div>
-      <div class="drop-text">Suelta los archivos de telemetría (.BIN o .CSV) aquí</div>
+  <div id="help" class="modal" hidden>
+    <div class="modal-box">
+      <header><h2>Atajos</h2><button class="close" data-close="help" aria-label="Cerrar">✕</button></header>
+      <table class="keys">
+        <tr><td>Arrastrar en una gráfica</td><td>zoom en todas</td></tr>
+        <tr><td><kbd>doble clic</kbd> o <kbd>0</kbd></td><td>ver toda la sesión</td></tr>
+        <tr><td>Clic en una vuelta</td><td>zoom a esa vuelta y su resumen</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>desplazar la ventana</td></tr>
+        <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td>acercar o alejar alrededor del cursor</td></tr>
+        <tr><td><kbd>F</kbd></td><td>gráfica bajo el ratón a pantalla completa</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>volver o cerrar</td></tr>
+        <tr><td><kbd>R</kbd> <kbd>M</kbd> <kbd>H</kbd></td><td>resumen, mapa, valores</td></tr>
+        <tr><td><kbd>V</kbd></td><td>comparar vueltas superpuestas (Esc para volver)</td></tr>
+        <tr><td><kbd>P</kbd></td><td>pasadas a fondo contra rpm (Esc para volver)</td></tr>
+        <tr><td><kbd>T</kbd></td><td>modo tele: todo más grande, 150 / 175 / 200 % / normal</td></tr>
+        <tr><td>Clic en la trazada</td><td>lleva el cursor a ese punto</td></tr>
+        <tr><td><kbd>＋</kbd> en una gráfica</td><td>añadir cualquier dato grabado a esa gráfica</td></tr>
+      </table>
     </div>
   </div>
 
-  <!-- Vendor JS (Local) -->
-  <script src="/static/vendor/leaflet.js"></script>
-  <script src="/static/vendor/uPlot.iife.min.js"></script>
+  <div id="drop-overlay" class="drop-overlay" hidden>Suelta la grabación .bin</div>
+  <div id="toast" class="toast" hidden role="status"></div>
 
-  <!-- Studio App Master JS -->
-  <script type="module" src="/static/js/app.js?v=2.1"></script>
+  <script src="vendor/uPlot.iife.min.js"></script>
+  <script src="vendor/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

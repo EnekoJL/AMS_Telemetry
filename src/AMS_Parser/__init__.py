@@ -1,3 +1,1 @@
-"""AMS Log Parser — Hexagonal Architecture Engine for binary flight logs."""
-
-__version__ = "0.1.0"
+"""AMS SD log decoder (BIN -> CSV), log format v3. Shared with the Testing_FK1 firmware (same wire format)."""

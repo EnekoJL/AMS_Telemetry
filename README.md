@@ -1,171 +1,335 @@
-# AMS Telemetry
-> Professional Motorsport Telemetry Studio & Hexagonal Binary Log Parser for AMS STM32 Black-Box.
+# AMS_Telemetry — SD log parser and telemetry viewer (localhost)
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg)](https://fastapi.tiangolo.com/)
-[![License](https://img.shields.io/badge/License-Proprietary-red.svg)]()
+Local web viewer for the AMS SD recordings (`*.bin`, log format v3). Upload a
+recording and the server decodes it with the parser in `src/AMS_Parser/`
+([docs/Parser.md](docs/Parser.md)) into a dated session folder with every CSV,
+then shows **everything the bike records**:
 
----
+- GPS track coloured by speed (blue = slow, green, yellow, red = fast);
+- speed, rpm, throttle, torque (demand / actual);
+- Id / Iq (target / measured), Ud / Uq, motor RMS current;
+- battery voltage (Sevcon and BMS), battery current and power;
+- cells (min / max, the 28 cells on demand, imbalance);
+- temperatures (motor, heatsink, the 10 pack NTCs, MCU), 12 V and the SD logger.
 
-## ⚡ Overview
+![AMS Telemetry](docs/screenshot.png)
 
-**AMS Telemetry** es la suite de análisis de datos y telemetría de competición para el prototipo de moto eléctrica de **Araba Motorsport (AMS)**. Permite ingerir, decodificar y correlacionar registros de alta frecuencia generados por el microcontrolador STM32F469 sobre la tarjeta microSD (caja negra):
+> **Origin.** Version 2.0.0 replaced the earlier AMS Telemetry Studio with the
+> viewer developed on the Testing_FK1 board (FK1_Viewer 1.2.0). Both boards
+> write the same log format v3, so the same code reads both: on an FK1
+> recording the pack NTCs 6–10 show as gaps (that board has 5). Development of
+> the viewer continues **here**.
 
-1. **CLI Headless Parser (AMS_Parser)**: Motor de streaming de alto rendimiento basado en arquitectura hexagonal que decodifica ficheros binarios heterogéneos (`.bin`) a ficheros CSV limpios sin desbordamiento de memoria ($O(1)$ RAM).
-2. **AMS Telemetry Studio (Web Dashboard)**: Aplicación interactiva de telemetría de competición con estética motorsport oscura, trazado satélite vectorial en alta definición y panel vertical de 4 gráficos apilados y sincronizados a 60 FPS (uPlot).
+## Run
 
-Especificación completa (objetivos, formato de entrada, API, UI): [`docs/Specification.md`](docs/Specification.md).
+**From Windows:** `AMS_GitHub\windows\telemetry\launch_telemetry.bat`. It uses
+the Windows Python (3.10+, `python` or `py` on PATH):
 
----
+- **First run:** creates `.venv/` here and installs `requirements.txt`. This
+  needs internet once. `.venv/` is git-ignored; delete it to reinstall.
+- **Every run:** starts the viewer and opens http://localhost:8000. Close the
+  window to stop it.
+- **Arguments:** extra ones go to `run.py`, e.g. `launch_telemetry.bat --port 8060`.
 
-## 🏎️ Características Principales
-
-### 1. Panel Unificado ("Unified Cockpit")
-- **Mapa y HUD Colapsables**: Barra superior con selector de sesiones, estado de subida y botón de alternancia (`[ 🗺️ Ocultar Mapa ]` / `[ 🗺️ Mostrar Mapa ]`) para maximizar el área de análisis de curvas cuando se desee.
-- **Trazado Satélite Vectorial (Leaflet + SVG)**: Renderizado del circuito mediante elementos SVG vectoriales nativos (sin clipping de canvas) sobre cartografía satélite Google HD pre-cacheadora (sin parpadeos ni cuadrículas negras en zooms profundos).
-- **Gradiente Dinámico de Velocidad**: Gradiente continuo en la trazada de pista (Verde Racing ➔ Lima ➔ Dorado ➔ Rosa Racing).
-- **HUD Digital en Vivo**: Indicadores instantáneos de velocidad, RPM, aceleración longitudinal (G), distancia acumulada, tiempo de sesión y coordenadas UTC.
-
-### 2. Multi-Canal Sincronizado (4 Gráficas Apiladas con Ejes Y Duales)
-Cuatro series temporales sincronizadas en el mismo eje de tiempo (`rel_time_s` / `timestamp_ms`):
-- **1. Dinámica**:
-  - **Eje Y izquierdo (Verde Neón `#00ff88`)**: Velocidad GPS en `km/h`.
-  - **Eje Y derecho (Rosa Racing `#ff007f`)**: Régimen del motor en `RPM` (escala desacoplada sin interferencia de cuadrículas).
-- **2. Suspensiones**: Recorrido de suspensión delantera (horquilla) y trasera (amortiguador) en milímetros (`mm`).
-- **3. Batería**:
-  - **Eje Y izquierdo (Verde Neón `#00ff88`)**: Tensión total del pack en `V` (con auto-rango dinámico para alta tensión, sin forzar base cero para maximizar la resolución de caídas de tensión).
-  - **Eje Y derecho (Rosa Racing `#ff007f`)**: Corriente del pack en `A` (signo positivo en descarga/tracción, negativo en regeneración/freno).
-- **4. Temperaturas**: Temperaturas en tiempo real del motor, inversor, celdas de batería y microcontrolador STM32 (`°C`).
-
-### 3. Escalas Dinámicas y Rango Inteligente (`calcScaleRange`)
-- **Ajuste Automático Bounding**: Cálculo de límites mín/máx según los datos de la sesión, aplicando un margen proporcional y pasos de división limpios. Evita que señales con valores altos (como el voltaje de batería de 340 V – 400 V) queden comprimidas en una franja estrecha.
-- **Formateo Numérico Riguroso**: Etiquetas de eje con valores enteros y unidades explícitas (`km/h`, `RPM`, `mm`, `V`, `A`, `°C`), garantizando visualización limpia sin artefactos.
-
-### 4. Modo Pantalla Completa / Maximizar Gráfica
-- **Botón `[ ⛶ Maximizar ]` / `[ 🗗 Minimizar ]`**: Presente en la cabecera de cada una de las 4 tarjetas de telemetría.
-- **Ampliación Instantánea a 100% Pantalla**: Al pulsar maximizar, la gráfica seleccionada se expande a pantalla completa (`100vw × 100vh`), redimensionando automáticamente el canvas del gráfico para inspección milimétrica de curvas.
-- **Atajo de Teclado**: Presionar la tecla <kbd>Escape</kbd> restaura inmediatamente la vista stacked original de los 4 canales.
-- **Sincronización Total Conservada**: El modo maximizado mantiene intacto el crosshair sincronizado, la actualización del punto en el mapa y el refresco a 60 FPS del HUD digital.
-
-### 5. Interacción y Zoom Avanzado
-- **Drag-to-Zoom Sincronizado**: Haz clic y arrastra horizontalmente en cualquiera de las gráficas para seleccionar un rango temporal. El recuadro de pre-selección verde neón (`.u-select`) resalta el tramo exacto y todas las gráficas amplían la vista al unísono.
-- **Doble Clic para Resetear**: Doble clic sobre cualquier gráfica restaura el zoom completo de la sesión instantáneamente en todas las series.
-- **Crosshair Bidireccional a 60 FPS**: Mover el cursor sobre cualquier gráfica o sobre la pista actualiza simultáneamente la posición del vehículo (marcador rosa) en el mapa y todos los indicadores del HUD.
-
-### 6. Carga Modular y Desacoplada
-- Soporte para ficheros `.bin` crudos de la caja negra STM32.
-- Soporte para subida multi-fichero de CSVs independientes (`adc_sensors.csv`, `bms_battery.csv`, `inverter_can.csv`).
-- Interpolación y alineación temporal transparente por `timestamp_ms`. Si falta alguna fuente, el panel se adapta dinámicamente mostrando los canales disponibles.
-
-### 7. 100% Autónomo, Offline y Control de Caché
-- Librerías frontend locales empaquetadas (`Leaflet 1.9.4`, `uPlot 1.6.31`, fuentes e iconos). Operación completa en box o paddock sin conexión a internet.
-- Control de versión de assets (`?v=2.1`) en las importaciones para evitar que los navegadores sirvan archivos `.js` o `.css` obsoletos en caché local.
-
----
-
-## 🚀 Inicio Rápido
-
-### Instalación
+**From WSL / Linux:** `AMS_GitHub/linux/runTelemetry.sh`. It keeps its venv in
+`~/.venvs/AMS_Telemetry` (outside the repo, so it never mixes with the Windows
+`.venv/`). Or by hand:
 
 ```bash
-# Clonar o acceder al directorio del proyecto
-cd tools/AMS_Telemetry
-
-# Crear entorno virtual e instalar dependencias
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+cd AMS_GitHub/tools/AMS_Telemetry
+python3 run.py            # opens http://localhost:8000 (the Windows browser from WSL)
 ```
 
-### 1. Lanzar el Servidor Web (Telemetry Studio)
+| Option | Use |
+|---|---|
+| `--port 8000` | another port |
+| `--host 127.0.0.1` | default: only this PC can open it. Use `0.0.0.0` to open it from another device (anyone on the network could upload) |
+| `--logs DIR` | sessions folder (default `tools/AMS_Telemetry/logs`) |
+| `--no-browser` | don't open the browser |
+
+Needs Python ≥ 3.10 with `fastapi`, `uvicorn`, `python-multipart` and `numpy`.
+Works **offline**: the libraries are in
+`frontend/vendor`, and the track is drawn without map tiles. The *Satélite*
+button adds Esri imagery only when there is internet. Zoom goes to 22
+(~2 m scale bar); past z19 the photo is scaled up, so it gets blurry.
+
+**Only the CSVs** (no browser): `python3 parse_log.py -i FILE.bin [-o OUT_DIR]`
+writes one CSV per record type and prints the integrity summary
+([docs/Parser.md](docs/Parser.md)).
+
+## Sessions
+
+Upload a `.bin` with **Subir .bin**, by dropping it anywhere on the page, or
+with **Importar** in *Sesiones* for a `.bin` already lying in `logs/`. The
+server then creates:
+
+```
+logs/2026-01-01_10-00-04/                  date of the first GPS fix (else the file name, else the upload time)
+    20260101_100004.bin                     the recording
+    gps.csv inverter.csv bms.csv adc.csv    every table AMS_Parser decodes (same CSVs as parse_log.py)
+    ivt.csv can_raw.csv logger_stats.csv …
+    summary.txt                             the AMS_Parser summary (lost records, SIM flag…)
+    session.json                            metadata (sha256, duration, firmware…)
+    .cache/arrays.npz                       viewer cache (rebuilt if deleted)
+```
+
+- **Same name, different file:** the folder gets `_2`, `_3`…
+- **Same file again:** it is recognised by its sha256 and the existing session
+  opens.
+- **Downloads:** *Descargas* gives each CSV, the `.bin`, or a zip of the
+  whole folder.
+- **Git:** `logs/` is git-ignored.
+
+**Sessions page** (*Sesiones*): every session in a table grouped by day,
+with its name, time, bike setup, number of full-throttle pulls (counted the
+first time it is opened), duration and notes. Filters: text (name, DCF,
+notes), day, crown, Ls. A click opens the session; **✎ Editar** opens its form.
+
+**Bike setup of a recording** (form: ✎ in the session row, or the setup label
+in the header):
+
+- name (e.g. "T3 L40 Sat100"), crown, DCF / map, Ls (4641subA), minimum Ls
+  saturation (4641sub2B), Im min (4641sub3), max modulation (4641sub1E), torque
+  asked for at full throttle (Nm: the throttle scaling, set live with DVT and in no
+  DCF; read it from `torque_demand_Nm` at 100 % throttle), notes;
+- after an upload or import the form opens by itself, **prefilled with the
+  previous session's setup**: if nothing changed, *Guardar* is one click;
+  *Configuraciones usadas* lists every combination used so far;
+- stored as `"setup"` in the session's `session.json` (with `edited_at`); the
+  recording, the CSVs and the folder name are never changed, so links
+  (`#s=<folder>`) keep working. Edit it again any time to correct a mistake;
+- shown in the header, the sessions table and the Contra rpm view (each pull
+  is named by its session).
+
+## Summary and laps (top of the page)
+
+- **Summary** (left), for the whole session or for the selected lap: km,
+  time moving, top speed, max rpm, max current, pack voltage at the start and
+  at the end, Wh/km, max temperatures (motor, heatsink, pack NTC) and max cell
+  imbalance.
+  - Limits colour the values amber or red.
+  - With the map hidden (*Mapa* or `M`) the summary fills the width with
+    large figures.
+- **Energy source:** the Sevcon battery current and voltage (TPDO3; the bike
+  has no IVT-S), integrated over time and skipping gaps. Distance comes from
+  the GPS fixes.
+- **Lap tower** (right): every lap with its time, the gap to the best, km, Ah
+  and top speed.
+  - **Purple** is the best lap and **green** a lap that beat every earlier
+    one. The bar under each lap shows its relative pace.
+  - The out lap and the in lap are listed but not ranked.
+  - **Click a lap** to zoom every chart to it. The map highlights it and the
+    summary switches to it; *Ver sesión*, `0` or `Esc` go back. The link
+    `#s=<session>&lap=N` opens a session on that lap.
+- **Finish line:** proposed automatically, as the point passed at speed early
+  on that gives the most laps.
+  - **Mover meta**, then a click on the map, sets it by hand. It snaps to the
+    track and the riding direction and is saved in `session.json`.
+    *Volver a automática* undoes it.
+  - Laps are timed by interpolating between the GPS fixes (20 Hz, RMC only). A crossing
+    must be in the riding direction and within ±15 m of the line, and two
+    crossings less than 15 s apart count as one.
+  - When the real circuit finish coordinates are known they can become the
+    default.
+
+## Using it
+
+| | |
+|---|---|
+| **Zoom** | drag horizontally on any chart: every chart zooms to the same window and the data is fetched again at the new resolution (raw 50 Hz samples when zoomed in) |
+| **Whole session** | double click, `0` or *Zoom total* |
+| **Cursor** | synced across every chart. The sticky **values strip** (`H`) shows time, lap, time into the lap and the key values at the cursor; the chips show each chart's values. Amber / red only when a limit is crossed |
+| **Map** | the marker follows the cursor. Click the track to move the cursor there. The chequered line is the finish. Drag to pan, wheel or `+ −` to zoom. *Mapa* or `M` hides it, *Resumen* or `R` hides the whole top area |
+| **Map: rotate and full screen** | `⟲ ⟳` turn it 15° at a time; the angle button puts north up again. *Meta horizontal* turns it so the finish straight is horizontal (press again for the other way), as seen from the box. The angle is kept for every session (same circuit). `⤢` opens the map full screen, `Esc` or `✕` closes it |
+| **Maximize** | `⤢` or `F` (panel under the mouse); `Esc` restores |
+| **Panels** | `↑ ↓` reorder, `▾` fold, `✕` hide. *Gráficas* brings them back; *Restablecer todo* resets. Chips switch channels on / off |
+| **Add data to a chart** | `＋` on any chart lists every recorded channel (searchable). A channel with the chart's unit shares its axis; another unit gets a right-hand axis (two units at most). Added channels show a `✕` on their chip to remove them |
+| **Your own charts** | *＋ Añadir una gráfica* (below the charts, or in *Gráficas*) creates an empty chart; fill it with `＋`. Click its title to rename it, `✕` deletes it |
+| **Layout** | order, toggles and map / values visibility are kept in the browser (localStorage) |
+| **Keys** | `← →` pan · `+ −` zoom around the cursor · `M` map · `H` values · `T` modo tele · `?` help |
+
+**Contra rpm** (button in the top bar, key `P`, `Esc` to go back; link
+`#s=<session>&v=rpm`). Finds the full-throttle pulls (throttle ≥ 90 % for
+1 s while the rpm climb 1000 or more; only the rising part) and draws par
+(real / pedido), Nm per ampere (par real / Is), Id (real / consigna), Is,
+modulation index, apparent Lq and Vbat **against rpm**, averaged every 50 rpm.
+Iq (real / consigna) too. Every chart has ↑ ↓ ▾ ⤢ like the main ones
+(order and folding remembered; `F` / `Esc` for full screen).
+
+- Pulls from other sessions are added from the list, so L40 / L60 / L80
+  overlay; each colour is one pull, named by its session (name or setup).
+- Values at the cursor rpm: in a row under each chart title and in the table
+  at the top. The cursor starts at the highest rpm every selected pull
+  reached, so values show without touching the mouse.
+- The pull list on the left folds (◀ / ▶; remembered).
+- To pick the Ls: compare at similar Vbat; the one with most Nm/A without
+  oscillating wins (test plan doc, section 5.2).
+
+**Comparar vueltas** (button in the top bar, *Comparar* in the lap tower,
+key `V`, `Esc` to go back; link `#s=<session>&v=laps`). The timed laps of
+the open session overlaid **against the metres from the finish line**, to
+see where one lap gains or loses against another.
+
+- Each lap is scaled to the length of the reference lap, so the same corner
+  falls at the same metre even with a wider line. On the 12-12 sessions the
+  speed minimums of a corner line up within about ±15 m (GPS at 20 Hz).
+- First chart: **time difference** with the reference (climbs = that lap
+  loses time there, drops = it gains). At the end of the lap it equals the
+  lap time difference of the tower. Then speed, throttle, par (real /
+  pedido), rpm, battery current, Id (real / consigna) and Vbat.
+- Reference = the fastest lap of normal length (a cut lap, e.g. through the
+  pits, is ±10 % off the median length and is flagged, not used); `ref.`
+  on any lap changes it. The reference and the two fastest laps after it
+  are ticked at the start; up to 7 at a time, one colour each.
+- Drag on a chart to zoom a stretch on all of them, double click for the
+  whole lap. The table at the top and a mini map of the reference lap
+  (marks every 250 m) follow the cursor.
+- Same chart buttons and keys as Contra rpm (↑ ↓ ▾ ⤢, `F`, list folds).
+- Where the GPS dropped out the lines break: no value is made up.
+
+**Modo tele** (key `T`; link `?tv=150`). The same viewer scaled up to be read
+on a TV in the box: `T` cycles 150 / 175 / 200 % / normal and reloads the page
+(the session stays). The scale is in the URL, so a second window on the TV
+can be scaled while the laptop one stays normal. `js/tv_boot.js` sets CSS zoom
+on the page and scales `devicePixelRatio` by the same factor before uPlot
+loads, so the charts are drawn sharp at the TV resolution; mouse positions
+are corrected (one line in `vendor/uPlot.iife.min.js`, see
+`vendor/LICENSES.md`). F11 = browser full screen.
+
+**Panels.** Each panel has one unit and one y axis. A second axis appears
+only when you add a channel with another unit (and in Tensiones Ud / Uq, for
+the modulation index).
+
+**Battery charge and energy** (Ah, kWh). The bike has no IVT-S, so they come
+from the Sevcon battery current and voltage (TPDO3, every 20 ms): Ah = integral
+of the current, kWh = integral of V × I (trapezoids; a gap of lost frames adds
+nothing). Net values: regen, if the map allows it, counts down. They show in:
+- the summary: Carga gastada (Ah and % of 75 Ah, the capacity test of
+  2026-12-10, `PACK_CAPACITY_AH` in `stats.py`) and Energía gastada (kWh and
+  Wh/km); the same for a selected lap;
+- the lap tower: Ah and Wh of each lap;
+- the chart «Carga y energía gastadas»: the running total since the start of
+  the recording (Ah left axis, kWh dashed on the right; with a steady pack
+  voltage the two lines lie together);
+- the sessions table: Ah and kWh of each recording (worked out the first time
+  it is opened, stored in its `session.json`, «—» until then) and the day
+  total (SIM recordings left out). The total does not know about charging in
+  between: take that off by hand. Compare with the Ah the charger puts back
+  to know how far to trust the Sevcon current.
+
+**Computed channels** (`derived.py`, not sent by the Sevcon): power, Is, Is target, |U|,
+U máx, modulation index, apparent Lq, charge and energy used. Id, Iq, Ud and Uq are phase RMS (checked
+on the 2026-12-10 run: 3 · 5 · ψ · Iq gives the torque the Sevcon reports), so
+the most the inverter can apply is Vbat/√6. Each one uses the rows of the
+frame that carries its fastest input; a missing input is a gap.
+
+| Panel | Channels |
+|---|---|
+| Velocidad | GPS speed |
+| RPM | rpm (amber line at 4500, red at 6000) |
+| Acelerador | throttle |
+| Par | demand (dashed), actual |
+| Corrientes Id / Iq | targets (dashed), measured, motor RMS (off by default) |
+| Corriente de estator Is | Is = √(Id² + Iq²) and its target √(Id cons² + Iq cons²) (dashed); the Sevcon limits Is with Is max (4641sub2) |
+| Tensiones Ud / Uq | Ud, Uq, \|U\| = √(Ud² + Uq²), U máx = Vbat/√6 (dashed) and the modulation index \|U\| / U máx in % on the right axis: ~95–100 % and flat = voltage limited, the Sevcon is in field weakening |
+| Inductancia aparente Lq | −Ud / (ωe · Iq), ωe = 5 · rpm · 2π/60 (Rs · Id neglected); only where \|Iq\| ≥ 50 A and rpm ≥ 500 |
+| Tensión batería | Sevcon battery V, BMS pack V |
+| Corriente batería | Sevcon battery current |
+| Potencia | Sevcon V × I |
+| Celdas | min / max + "28 celdas" (limit lines 2.50 / 3.00 / 4.20 / 4.25 V, BMS_OK trip 2.70 / 4.30 V dotted) |
+| Desequilibrio | cell delta |
+| Temperaturas motor / inversor | motor (amber from 90, red from 111 °C), heatsink (amber from 61, red from 80 °C), MCU |
+| Temperaturas batería | NTC 1–10 (amber from 41, red from 55 °C), NTC max; NTC balanceo / crítica with `＋` |
+| Batería 12 V | 12 V |
+| Logger SD | max write / sync ms |
+| IVT-S (no montado) | only if the file has IVT-S frames (simulation) |
+| Your charts | whatever you add with `＋` |
+
+**Data rules (nothing invented):**
+
+- An empty value (open NTC, sensor not fitted) is a gap, never a 0.
+- Inverter channels use only the frames that carry them, so every point is a
+  real CAN frame.
+- GPS speed and the track only count where there is a fix.
+- GPS on the CAN time: one row per GPS epoch (the firmware up to 2026-12-12
+  logged each epoch 2-3 times, late), placed at the moment it was measured =
+  its UTC on the board clock minus the receiver delay, 0.13 s
+  (`gps_time.py`, measured against motor rpm). Speed and rpm then agree within
+  ±0.03 s.
+- Records lost on the board show as breaks in the lines, plus a banner.
+- Files recorded in simulation show a striped **DATOS SIMULADOS** banner.
+
+**Limits** (`src/AMS_Viewer/limits.py`): the cell voltages and the BMS
+cell-voltage fault trip (dotted, 2.50 / 4.25 V) come from the AMS firmware
+(`Core/Inc/AMS_BmsConfig.h`, `Core/Inc/Algorithms/AMS_bms_safety_algorithms.h`)
+and `tests/test_limits.py` fails if they drift apart. rpm, motor / heatsink /
+cell temperatures, the 3.00 V cell warning and the pack voltages are the bike
+dashboard limits (Testing_FK1), pinned in the same test.
+
+## How it works
+
+- **Backend** (`src/AMS_Viewer/`, FastAPI):
+
+  | File | Job |
+  |---|---|
+  | `store.py` | session folders, file names, dedup, import |
+  | `data.py` | CSV → numpy arrays per channel, plus the cache |
+  | `channels.py` | labels, units, domains |
+  | `derived.py` | computed channels (power, Is, \|U\|, U máx, modulation index, Lq) |
+  | `pulls.py` | full-throttle pulls and their signals per 50 rpm (Contra rpm view) |
+  | `lapcompare.py` | laps on a grid every 5 m from the line, scaled to the reference lap (Comparar vueltas) |
+  | `decimate.py` | min/max per bucket, so peaks are never lost |
+  | `limits.py` | the limits above |
+  | `app.py` | the API |
+
+- **API:** `GET /api/sessions`, `POST /api/sessions` (upload),
+  `POST /api/sessions/import`, `GET /api/sessions/{id}` (catalog),
+  `PUT …/setup` (bike setup, validated), `GET /api/setups` (setups used),
+  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/pulls`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
+- **Frontend** (`frontend/`, plain ES modules, no build):
+  - uPlot 1.6.30 for the charts, Leaflet 1.9.4 for the map (`vendor/LICENSES.md`);
+  - `charts.js` for zoom, cursor and layout;
+  - `chart_panel.js` for one panel;
+  - `rpm_view.js` for the Contra rpm view, `lap_view.js` for Comparar vueltas;
+  - `tv_boot.js` for the modo tele scale;
+  - `sessions.js` for the sessions page, `setup.js` for the bike setup form and labels;
+  - `map.js`, `hud.js`, `app.js`.
+- **Look:**
+  - slate blue-grey background;
+  - one signature colour, the orange of the bike's high-voltage cabling, kept
+    for what matters now (energy, selected lap, cursor);
+  - timing purple and green only in the lap tower;
+  - typeface IBM Plex Sans (variable, OFL, `vendor/fonts`), tabular figures,
+    compact sizes (13 px text) so it fits a laptop at 125–150 % Windows
+    scaling;
+  - series use a colour-blind-checked categorical palette (7 slots), and
+    red / amber are reserved for limits;
+  - **every channel keeps its colour in every chart** (`panels.js`: its
+    `slot`); a channel added with `＋` keeps it too unless that chart already
+    uses it. d axis = blue and q axis = orange in Id / Iq, Ud / Uq and Lq;
+    U máx is a grey dashed reference line;
+  - slots were picked so no chart repeats the colour of the chart above or
+    below (except the d / q pairs) and no chart mixes two slots that are hard
+    to tell apart (`SLOT_CLASHES`, from the dataviz palette validator:
+    normal-vision ΔE < 15 or colour-blind ΔE < 8). Only three slots at a time
+    never clash, so Ud / Uq (4 lines) and the 10 NTCs share some colours
+    pairs: read them from the chips and the cursor values.
+
+  Designed with Anthropic's `frontend-design` skill (installed in
+  `~/.claude/skills`).
+- **Laps and summary:** `laps.py` (finish line, crossings) and `stats.py`
+  (energy, distance, extremes per window). API: `GET …/laps`,
+  `PUT …/gate {lat, lon}`, `DELETE …/gate`.
+
+## Tests
 
 ```bash
-# Ejecución directa (puerto 8000 por defecto)
-python3 run.py
-
-# O especificar puerto alternativo:
-python3 run.py --port 8080
-```
-Abre tu navegador en **[http://localhost:8000](http://localhost:8000)**. Puedes pulsar *"Cargar Muestra"* para abrir la sesión de referencia de Motorland Aragón, o arrastrar tus propios archivos `.bin` o `.csv`.
-
-### 2. Generador de Datos Sintéticos
-
-Para pruebas sin hardware físico, el script `scripts/generate_mock_telemetry.py` genera ficheros CSV realistas alineados con la ventana temporal del log GPS de referencia:
-
-```bash
-# Desde tools/AMS_Telemetry:
-python3 scripts/generate_mock_telemetry.py
-```
-Genera:
-- `telemetry/adc_sensors.csv` (25 Hz / 40 ms - Suspensiones, 12V aux, temp STM32).
-- `telemetry/bms_battery.csv` (10 Hz / 100 ms - Pack V, I, SoC, celdas min/max/temp).
-- `telemetry/inverter_can.csv` (50 Hz / 20 ms - Motor RPM, temperaturas, par Nm).
-
-### 3. Parser CLI Headless — AMS_Parser (Conversión a CSV)
-
-```bash
-# Decodificar log binario con AMS_Parser y exportar a CSV
-python3 main.py -i data/sample/20261010_144951.bin -o ./output
+python3 -m pytest -q      # 92 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+                          # store, setups, data, pulls, decimation, laps / energy, lap compare, API, limits,
+                          # frontend served, frontend labels (tests/js, run with Node when installed)
 ```
 
----
-
-## 🧪 Tests y Validación
-
-La suite de pruebas unitarias y de integración cubre decodificadores binarios, lógica de sincronización, modelos y endpoints de la API:
-
-```bash
-python3 -m pytest tests -v
-```
-
----
-
-## 📡 API REST
-
-| Método | Endpoint | Descripción |
-|---|---|---|
-| `GET` | `/api/sessions/current` | Devuelve la sesión actual (GPS, cinemática y canales cargados). |
-| `POST` | `/api/sessions/upload` | Sube y parsea un archivo binario `.bin`. |
-| `POST` | `/api/sessions/load-sample` | Recarga la sesión de prueba de Motorland Aragón. |
-| `POST` | `/api/telemetry/upload` | Sube uno o varios archivos CSV (`adc_sensors`, `bms_battery`, `inverter_can`). |
-| `GET` | `/api/telemetry/current` | Devuelve los puntos multi-canal alineados de la sesión activa. |
-
----
-
-## 📁 Estructura del Repositorio
-
-```text
-tools/AMS_Telemetry/
-├── run.py                             # Lanzador del servidor web Uvicorn
-├── main.py                            # CLI de parseo binario headless
-├── pyproject.toml                     # Configuración del paquete y pytest
-├── requirements.txt                   # Dependencias de producción y testing
-├── src/
-│   ├── AMS_Parser/                # Motor de parseo binario (Arquitectura Hexagonal)
-│   │   ├── domain/                    # Modelos de dominio puros (GpsRecord, LogRecordHeader)
-│   │   ├── ports/                     # Interfaces abstractas (Reader, Decoder, Exporter)
-│   │   ├── application/               # Casos de uso (ParseBinaryLogUseCase, Registry)
-│   │   └── adapters/                  # Adaptadores I/O (ChunkedBinaryReader, CsvGpsExporter)
-│   └── ams_telemetry_studio/          # Backend FastAPI
-│       ├── app.py                     # Definición de rutas y endpoints REST
-│       ├── models.py                  # Modelos Pydantic y DTOs multi-canal
-│       └── services/                  # Cálculo de distancias (Haversine), aceleraciones G y multi-stream
-├── frontend/                          # Interfaz de usuario SPA (Vanilla HTML5/CSS3/ES6)
-│   ├── index.html                     # Cockpit unificado con controles y gráficos apilados
-│   ├── css/studio.css                 # Estilos Motorsport (Verde Racing, Rosa, uPlot dark)
-│   ├── js/
-│   │   ├── app.js                     # Orquestación de eventos y carga de datos
-│   │   ├── api.js                     # Cliente HTTP REST
-│   │   ├── map.js                     # Controlador Leaflet (SVG vectorial, Google Satellite HD)
-│   │   ├── chart.js                   # Motor gráfico GPS uPlot (zoom sincronizado)
-│   │   ├── multi_chart.js             # Panel vertical de 4 gráficos apilados sincronizados
-│   │   ├── hud.js                     # Actualización de telemetría e indicadores en tiempo real
-│   │   └── colormap.js                # Cálculo de gradientes de color continuos
-│   └── vendor/                        # Dependencias locales offline (Leaflet, uPlot, imágenes)
-├── data/
-│   └── sample/
-│       └── 20261010_144951.bin        # Log binario de referencia (Motorland Aragón)
-├── scripts/
-│   └── generate_mock_telemetry.py     # Generador de datos sintéticos multi-canal
-└── tests/                             # Suite de pruebas automatizadas (22 tests unitarios e integración)
-```
+The tests build synthetic recordings with
+`tests/parser/logwriter.py`, the same writer the parser tests use.
+`tests/parser/test_log_format.py` reads `Core/Inc/Algorithms/AMS_log_format.h`
+and `Core/Inc/AMS_BmsConfig.h` of AMS_GitHub: a firmware layout change fails it.

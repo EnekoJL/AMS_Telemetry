@@ -1,1 +1,0 @@
-"""Telemetry Studio services package."""

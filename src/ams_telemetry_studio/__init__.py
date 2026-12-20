@@ -1,1 +1,0 @@
-"""Telemetry Studio backend package."""

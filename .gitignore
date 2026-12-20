@@ -10,4 +10,6 @@ env/
 venv/
 output/
 data/sessions/
+# Viewer sessions (uploaded .bin + decoded CSVs)
+logs/
 .DS_Store
