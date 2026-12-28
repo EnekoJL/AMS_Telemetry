@@ -54,6 +54,7 @@ export class Rider {
     const frames = boneFrames(p, this.bike, up);
     for (const [name, f] of Object.entries(frames)) {
       const bone = this.bones[name];
+      if (!bone) continue;                     // a rider file made before this bone
       bone.position.set(...f.p);
       bone.quaternion.setFromRotationMatrix(m.makeBasis(v[0].set(...f.x), v[1].set(...f.y), v[2].set(...f.z)));
     }

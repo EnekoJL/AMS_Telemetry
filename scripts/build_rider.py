@@ -1,7 +1,7 @@
 """Build the dummy rider of the animation: frontend/vendor/rider/rider.glb.
 
 Only needed to change how it looks (the .glb is in the repo):
-    pip install numpy scikit-image      (and node, for the rest posture)
+    pip install numpy scikit-image fast-simplification      (and node, for the rest posture)
     python scripts/build_rider.py
 
 One-piece leather suit and race helmet, modelled with distance functions in the
@@ -21,12 +21,15 @@ import struct
 import subprocess
 from pathlib import Path
 
+import fast_simplification
 import numpy as np
+from scipy.spatial import cKDTree
 from skimage.measure import marching_cubes
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "frontend/vendor/rider/rider.glb"
 BODY_MM = 6
+BODY_TRIANGLES = 48_000
 LEATHER, STRETCH, GLOVE, SEAM = (0.026, 0.028, 0.031), (0.011, 0.012, 0.013), (0.013, 0.014, 0.015), (0.005, 0.005, 0.006)     # linear RGB
 PLATE, SLIDER, ACCENT = (0.06, 0.063, 0.067), (0.3, 0.31, 0.32), (0.045, 0.418, 0.067)
 SIDES = ("left", "right")
@@ -117,13 +120,15 @@ def body_parts(at, B):
     parts["belly"] = stitched(d + accordion(p, -0.055, 0.045, 0.02, low_back), paint(flat(p, LEATHER), STRETCH, low_back), seam(np.abs(p[2]) - 0.108) * (p[0] > 0.0))
 
     p = at("chest")
-    d = join(0.05, ell(p, (0.0, -0.1, 0), (0.115, 0.15, 0.162)), ell(p, (0.005, -0.01, 0), (0.095, 0.09, 0.176)), cone(p, (0, 0.02, 0), (-0.02, 0.09, 0), 0.07, 0.058))
-    collar = np.maximum(np.abs(cone(p, (0.0, 0.05, 0), (-0.03, 0.125, 0), 0.071, 0.068)) - 0.005, np.maximum(p[1] - 0.1 - 0.25 * p[0], 0.045 - p[1]))
+    d = join(0.05, ell(p, (0.0, -0.1, 0), (0.115, 0.15, 0.162)), ell(p, (0.005, -0.01, 0), (0.095, 0.09, 0.176)))
     hump = join(0.03, ell(p, (0.086, -0.1, 0), (0.046, 0.14, 0.07)), ell(p, (0.084, -0.035, 0), (0.054, 0.068, 0.058)))
     d, col = stitched(d, flat(p, LEATHER), seam(np.abs(p[2]) - 0.112 - 0.25 * (p[1] + 0.1)), seam(p[1] + 0.16) * (p[0] < 0), seam(p[2]) * (p[0] < 0))
     d, col = hard(d, col, hump, PLATE)
-    d, col = hard(d, col, collar, STRETCH)
     parts["chest"] = (d, paint(col, ACCENT, ramp(np.abs(p[2]) - 0.006, 0.003) * ramp(hump - 0.003)))
+
+    p = at("neck")                                  # y into the helmet
+    collar = np.maximum(np.abs(cone(p, (0, 0.0, 0), (0, 0.07, 0), 0.077, 0.07)) - 0.005, np.maximum(p[1] - 0.055, -p[1]))
+    parts["neck"] = hard(cone(p, (0, -0.01, 0), (0, 0.13, 0), 0.068, 0.056), flat(p, STRETCH), collar, LEATHER)
 
     for side, s in zip(SIDES, (1, -1)):
         p = at(f"thigh_{side}")
@@ -178,7 +183,7 @@ def body_parts(at, B):
     return parts
 
 
-CHAIN = [("pelvis", "belly", 0.06), ("belly", "chest", 0.06)]
+CHAIN = [("pelvis", "belly", 0.06), ("belly", "chest", 0.06), ("chest", "neck", 0.04)]
 for _s in SIDES:
     CHAIN += [("pelvis", f"thigh_{_s}", 0.05), (f"thigh_{_s}", f"shin_{_s}", 0.022), (f"shin_{_s}", f"foot_{_s}", 0.02),
               ("chest", f"arm_{_s}", 0.05), (f"arm_{_s}", f"fore_{_s}", 0.022), (f"fore_{_s}", f"hand_{_s}", 0.018)]
@@ -221,7 +226,17 @@ def build_body(frames):
     shade = sum(w * np.clip((h - evaluate((v + normal * h).T)[0]) / h, 0, 1) for h, w in ((0.012, 0.25), (0.03, 0.3), (0.06, 0.3), (0.11, 0.25)))
     shade = 1 - 0.85 * np.clip(shade * 1.25, 0, 1)
     c = c * shade
-    return names, w / w.sum(axis=0), dict(shade=shade, pos=v, normal=normal, color=c.T, joints=top.T, weights=weight.T, tri=tri)
+    w = w / w.sum(axis=0)
+    few, tri = lighten(v, tri)
+    _, at = cKDTree(v).query(few)                                   # the fine mesh still gives the light and the colour
+    return names, w[:, at], dict(shade=shade[at], pos=few, normal=normal[at], color=c.T[at], joints=top.T[at], weights=weight.T[at], tri=tri)
+
+
+def lighten(v, tri):
+    """The same shape with BODY_TRIANGLES: the graphics card draws them twice per picture."""
+    few, tri = fast_simplification.simplify(v.astype("f4"), tri.astype("i4"), target_count=BODY_TRIANGLES, agg=3)
+    used, tri = np.unique(tri, return_inverse=True)
+    return few[used].astype(float), tri.reshape(-1, 3)
 
 
 def surface(d, lo, step):
@@ -321,14 +336,14 @@ def build_helmet(painted=False):
     own = lambda part: {**part, "uv": np.full((len(part["pos"]), 2), (0.5, 0.985))}         # keeps its own colour
     white = (0.93, 0.93, 0.93) if painted else WHITE
     deg = np.pi / 180
-    around = np.linspace(-np.pi, np.pi, 145)
-    y = np.interp(np.linspace(0, 1, 70), np.linspace(0, 1, len(PROFILE)), PROFILE[:, 0])
+    around = np.linspace(-np.pi, np.pi, 97)
+    y = np.interp(np.linspace(0, 1, 46), np.linspace(0, 1, len(PROFILE)), PROFILE[:, 0])
     yy, tt = np.meshgrid(y, around, indexing="ij")
     p = shell_point(yy, tt)
     base = {**sheet(p, white), "uv": shell_uv(yy, tt)}
     base["normal"] = np.where((yy.ravel() < 0.1262)[:, None], shell_normal(yy, tt).reshape(-1, 3), (0, 1, 0))
     rim = own(sheet(np.stack([p[0] * (k, 1, k) + (0, up, 0) for k, up in ((0.55, 0.05), (0.8, 0.012), (0.93, 0.0), (1.0, 0.0))]), BLACK))      # lining at the neck
-    trim = layer(around, np.full(145, -0.1215), np.full(145, -0.112), 0.0012, BLACK, 5)
+    trim = layer(around, np.full(97, -0.1215), np.full(97, -0.112), 0.0012, BLACK, 5)
 
     eye = lambda grow, end: (lambda t: (t, 0.030 + 0.010 * np.abs(t / (end * deg)) ** 4 - (0.057 - 0.012 * (t / (end * deg)) ** 2 + grow) * np.maximum(1 - np.abs(t / (end * deg)) ** 5, 0.0) ** 0.4,
                                         0.030 + 0.010 * np.abs(t / (end * deg)) ** 4 + (0.057 - 0.012 * (t / (end * deg)) ** 2 + grow) * np.maximum(1 - np.abs(t / (end * deg)) ** 5, 0.0) ** 0.4))(np.sin(np.linspace(-90, 90, 121) * deg) * end * deg)

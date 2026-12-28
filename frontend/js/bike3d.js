@@ -15,6 +15,7 @@ const RAD = Math.PI / 180;
 const TRACK_W = 9;             // drawn width at a place that is no known circuit, m
 const KERB_W = 1.1, KERB_H = 0.05, VERGE_W = 2.4;
 const WHEEL_R = 0.3;
+const GLASS = 0.86;            // opacity of the windscreen
 const MAX_STEP_M = 8;          // farther than this between two 20 Hz points = GPS outage
 
 /** Cameras: angle from the tail (0 = behind, 90 = right side), height angle, distance. */
@@ -75,6 +76,10 @@ export class BikeScene {
       o.castShadow = true;
       for (const m of [o.material].flat()) {
         m.side = THREE.DoubleSide;
+        if (m.transmission) {                                // see-through glass would draw the whole scene twice
+          m.transmission = 0;
+          Object.assign(m, { transparent: true, opacity: GLASS, depthWrite: false, forceSinglePass: true });
+        }
         m.metalness = Math.min(m.metalness ?? 0, 0.35);      // no environment map: metal would be black
         if (m.map) m.map.anisotropy = aniso;
       }

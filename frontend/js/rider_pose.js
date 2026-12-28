@@ -56,23 +56,26 @@ export function bend(a, b, la, lb, pole, floor) {
  *  knee and elbow over the plane of the tyres ({left: {knee, elbow}, right: {...}}, metres). */
 export function riderPose({ hang = 0, tuck = 0, lean = 0, ground = {} }, bike = TEAM_BIKE) {
   const h = clamp(hang, -1, 1), off = Math.abs(h), k = clamp(tuck, 0, 1) * (1 - off);
+  const grip = 1 - off;                                             // upright: heels up, knees against the tank
   const toRight = -h, up = upOf(lean);                               // toRight: z of the inside of the corner
-  const pelvis = add(bike.seat, [0.055 * k - 0.02 * off, 0.005 * k - 0.005 * off, 0.13 * toRight]);
-  const rise = ((38 - 24 * k) * (1 - off) + 24 * off) * RAD;         // of the back over the horizontal
+  const pelvis = add(bike.seat, [0.075 * (1 - off) + 0.01 * k - 0.02 * off, 0.045 * (1 - off) - 0.01 * k - 0.005 * off, 0.13 * toRight]);
+  const rise = ((38 - 27 * k) * (1 - off) + 24 * off) * RAD;         // of the back over the horizontal
   const spine = unit([-Math.cos(rise), Math.sin(rise), 0.22 * toRight]);
   const chest = add(pelvis, spine, BONES.spine);
   const across = unit([0.32 * toRight, 0.2 * h, 1]);                  // the inside shoulder goes lower and further back
   const belly = add(add(pelvis, spine, BONES.spine * 0.48), unit(cross(spine, across)), 0.045 + 0.02 * k);   // arched back
-  const neck = unit([-0.68 - 0.12 * k + 0.25 * off, 0.74 - 0.12 * k - 0.3 * off, 0.3 * toRight]);
-  const out = { pelvis, belly, chest, spine, across, head: add(chest, neck, 0.22 - 0.02 * k + 0.04 * off), look: { yaw: h * 26, roll: -h * 22, pitch: 8 * (1 - off) }, sides: {} };
+  // The neck goes on from the back, a little up; the helmet looks through the top of the
+  // visor, chin down, and in a corner turns to the exit and lies over with the body.
+  const nape = rise + (20 - 2 * k - 4 * off) * RAD, neck = unit([-Math.cos(nape), Math.sin(nape), 0.34 * toRight]);
+  const out = { pelvis, belly, chest, spine, across, head: add(chest, neck, 0.21), look: { yaw: h * 30, roll: -h * 8, pitch: -14 - 8 * k }, sides: {} };
   for (const [name, s] of [["left", 1], ["right", -1]]) {
     const inside = Math.max(-s * h, 0), outside = Math.max(s * h, 0), floor = (key, gap) => ({ up, min: gap + (ground[name]?.[key] ?? 0) });
     const hip = add(add(pelvis, [0, -0.015, 0]), unit([0, 0.32 * h, 1]), s * HIP_HALF);        // hanging off, the outside hip is higher
     const shoulder = add(chest, across, s * SHOULDER_HALF);
     const ball = [bike.peg[0], bike.peg[1], s * bike.peg[2]];
-    const ankle = add(ball, [0.12, 0.085 + 0.02 * inside, s * (0.02 - 0.03 * inside)]);
+    const ankle = add(ball, [0.12 - 0.07 * grip, 0.085 + 0.065 * grip + 0.02 * inside, s * (0.02 - 0.02 * grip - 0.03 * inside)]);
     const hand = [bike.hand[0], bike.hand[1], s * bike.hand[2]];
-    const knee = bend(hip, ankle, BONES.thigh, BONES.shin, [-1, 0.25 - 0.6 * inside + 0.65 * outside, s * (0.3 - 0.08 * k + 0.75 * inside - 0.1 * outside)], floor("knee", KNEE_CLEAR));
+    const knee = bend(hip, ankle, BONES.thigh, BONES.shin, [-1, 0.25 - 0.6 * inside + 0.65 * outside, s * (0.3 - 0.33 * grip + 0.75 * inside - 0.1 * outside)], floor("knee", KNEE_CLEAR));
     const elbow = bend(shoulder, hand, BONES.upperArm, BONES.foreArm, [0.35, -0.8 + 0.8 * outside, s * (0.75 - 0.4 * k + 0.35 * inside + 0.6 * outside)], floor("elbow", ELBOW_CLEAR));
     out.sides[name] = { hip, knee: knee.joint, ankle: knee.end, toe: add(ball, [-0.06, 0.005, 0]), shoulder, elbow: elbow.joint, hand: elbow.end, touch: knee.touch };
   }
@@ -93,6 +96,8 @@ export function boneFrames(p, bike = TEAM_BIKE, up = [0, 1, 0]) {
     return [x * cy + z * sy, y, z * cy - x * sy];
   };
   f.head = { p: p.head, x: turn([1, 0, 0]), y: turn([0, 1, 0]), z: turn([0, 0, 1]) };
+  const nape = add(p.chest, p.spine, 0.03), skull = add(add(p.head, f.head.y, -0.06), f.head.x, 0.015);     // into the opening of the helmet
+  f.neck = frame(nape, sub(skull, nape), p.across);
   for (const [name, s] of [["left", 1], ["right", -1]]) {
     const j = p.sides[name], plane = (a, b, c) => unit(cross(sub(b, a), sub(c, b)));
     const leg = plane(j.hip, j.knee, j.ankle), arm = plane(j.shoulder, j.elbow, j.hand);

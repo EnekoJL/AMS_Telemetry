@@ -194,7 +194,7 @@ of the charts.
   charts, a dot on every line marks the instant of the bike.
 - **Rider** (button *Piloto*, `js/rider_pose.js` + `js/rider.js`): a dummy in race
   leathers, **not recorded**. Its posture is worked out from the ride: tucked behind the
-  screen when upright, sits up to brake, hangs off with the lean (all the way from 38°,
+  screen with the knees against the tank when upright, sits up to brake, hangs off with the lean (all the way from 38°,
   starting 0.3 s before the bike). The knee slider rests on the asphalt or the kerb and
   folds in if the bike leans more: it never goes through (tested on the whole mesh). Do
   not read riding technique from it. The figure, `frontend/vendor/rider/rider.glb`, is
@@ -205,6 +205,11 @@ of the charts.
   photos (`scripts/rider_livery.py`, whose numbers are measured on those files). Without it the plain rider is drawn.
   Simplified: no photo of the helmet front (white chin bar) nor of what the visor hides,
   logos stretch where the suit bends, gloves and boots are plain black.
+- **Cost** (MotorLand lap at 1902x947, Chrome, 2026-12-28): with bike and team rider 3.3 ms of
+  GPU per picture on an Intel UHD (13th gen), 1 ms on an RTX 4060; about 5 % of the CPU
+  of an i7-13620H; nothing while paused. Kept low by: at most 60 to 80 pictures a second, no
+  `transmission` materials (three.js would draw the scene twice), rider of 48 000 triangles
+  (`BODY_TRIANGLES`). Most of what is left is the bike model, 244 000 triangles.
 - **Not shown because it is not recorded:** suspension and steering.
 - **Circuits** (`src/AMS_Viewer/circuits/`, `circuits.py`): recognised by the GPS; anywhere
   else a flat 9 m road is drawn under the ride. The selector next to the speed shows

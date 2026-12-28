@@ -13,6 +13,7 @@ import { on, state } from "./state.js";
 const RATES = [0.25, 0.5, 1, 2, 4];
 const RIDER_KEY = "ams.rider";
 const SYNC_MS = 100;            // charts and values: 10 times a second while playing
+const MIN_FRAME_MS = 12;       // 60 to 80 pictures a second are enough: a 144 Hz screen gets one of every two
 const MAP = { width: 170, maxHeight: 130, pad: 10 };
 const GAUGE = 60;               // degrees at the ends of the lean gauge
 const DIAL_RPM = 7000;          // end of the rev counter; its red part starts at the red limit
@@ -161,6 +162,7 @@ export class Animation {
 
   tick(now) {
     if (!this.playing || !this.open) return;
+    if (this.last !== null && now - this.last < MIN_FRAME_MS) { requestAnimationFrame((n) => this.tick(n)); return; }
     const dt = this.last === null ? 0 : Math.min((now - this.last) / 1000, 0.25);
     this.last = now;
     const next = advance(this.t, dt, this.rate, this.window);

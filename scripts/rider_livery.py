@@ -52,7 +52,7 @@ def suit_uv(mesh, names, frames, weight):
     """Page coordinates (0..1) for every corner of the suit. Corners on a seam are doubled;
     the triangles across a seam are cut small first, or it would look like a saw."""
     mesh = {**mesh, "weight": weight.T}
-    for _ in range(3):
+    for _ in range(2):
         maps, label, tri = _pages(mesh, names, frames)
         mesh = _split(mesh, (label[tri] != label[tri][:, :1]).any(axis=1))
     maps, label, tri = _pages(mesh, names, frames)
@@ -128,8 +128,8 @@ def _pages(mesh, names, frames):
                 maps[bone, view] = np.stack([px if left_of_page else (MIRROR_BACK if view else MIRROR_FRONT) - px, y], 1)
             back[bone] = p[:, 0] > 0
 
-    # gloves, boots and shin guards keep their own colour
-    plain = np.zeros(len(v), bool)
+    # neck, gloves, boots and shin guards keep their own colour
+    plain = weight[names.index("neck")] > 0.5
     for side in ("left", "right"):
         for bone, limit in ((f"shin_{side}", 0.215), (f"fore_{side}", 0.135)):
             plain |= (weight[names.index(bone)] > 0.5) & (local[bone][:, 1] > limit + (0.25 * -local[bone][:, 0] if bone[0] == "s" else 0))

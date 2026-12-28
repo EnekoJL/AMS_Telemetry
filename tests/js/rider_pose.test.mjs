@@ -59,6 +59,19 @@ test("the model is seen from outside: its faces are not inside out", () => {
   }
 });
 
+test("the rider is light enough for integrated graphics", () => {
+  const triangles = readRider(RIDER).meshes.reduce((sum, m) => sum + m.tri.length / 3, 0);
+  assert.ok(triangles < 90_000, `${triangles} triangles`);
+});
+
+test("upright the knees are against the tank and the helmet looks ahead, chin down", () => {
+  for (const tuck of [0, 0.5, 1]) {
+    const p = riderPose({ tuck }), head = boneFrames(p).head;
+    assert.ok(p.sides.left.knee[2] < 0.2, `knee at ${p.sides.left.knee[2]} m, tuck ${tuck}`);
+    assert.ok(head.y[0] < -0.2 && head.y[1] > 0.9, `helmet up ${head.y}`);          // its top leans to the nose of the bike
+  }
+});
+
 /** Height of the lowest vertex of the skinned model over the asphalt. */
 function lowest({ doc, bones, meshes }, frames, up) {
   let out = { height: Infinity };
