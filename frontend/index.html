@@ -27,7 +27,6 @@
         <button id="btn-hud" aria-pressed="true" title="Valores en el cursor (H)">Valores</button>
       </div>
       <button id="btn-laps" class="ghost" aria-pressed="false" title="Vueltas superpuestas contra los metros desde la meta (V)">Comparar vueltas</button>
-      <button id="btn-rpm" class="ghost" aria-pressed="false" title="Pasadas a fondo contra rpm, para comparar Ls / mapas (P)">Contra rpm</button>
       <button id="btn-panels" class="ghost" title="Elegir y ordenar gráficas">Gráficas</button>
       <button id="btn-reset" class="ghost" title="Ver toda la sesión (0 o doble clic)">Ver todo</button>
       <button id="btn-files" class="ghost" title="Descargar CSV, .bin o zip">Descargas</button>
@@ -68,39 +67,21 @@
     <div id="cursorbar" class="cursorbar" hidden></div>
     <section id="panels" class="panels"></section>
     <button id="btn-add-chart" class="add-chart" hidden>＋ Añadir una gráfica con los datos que elijas</button>
-    <section id="rpm-view" class="rpm-view" hidden>
-      <aside class="rpm-side">
-        <div class="rpm-side-head"><h3>Pasadas a fondo</h3>
-          <button id="rpm-fold" class="small ghost" title="Plegar / desplegar esta columna">◀</button></div>
-        <div class="rpm-side-body">
-          <div id="rpm-list"></div>
-          <select id="rpm-add" class="rpm-add"></select>
-          <p class="rpm-help">Una pasada = gas ≥ 90 % durante 1 s mientras suben las rpm. Cada color es una pasada.
-            Compara a Vbat parecida y mira la tabla: gana la Ls con más Nm/A sin vibrar (doc, sección 5.2).
-            Ponle nombre y configuración a cada sesión con ✎.</p>
-        </div>
-      </aside>
-      <div class="rpm-main">
-        <div id="rpm-table" class="rpm-table"></div>
-        <div id="rpm-hint" class="rpm-hint"></div>
-        <div id="rpm-charts" class="panels"></div>
-      </div>
-    </section>
-    <section id="lap-view" class="rpm-view lap-view" hidden>
-      <aside class="rpm-side">
-        <div class="rpm-side-head"><h3>Vueltas</h3>
+    <section id="lap-view" class="cmp-view" hidden>
+      <aside class="cmp-side">
+        <div class="cmp-side-head"><h3>Vueltas</h3>
           <button id="lap-fold" class="small ghost" title="Plegar / desplegar esta columna">◀</button></div>
-        <div class="rpm-side-body">
+        <div class="cmp-side-body">
           <div id="lap-list"></div>
           <div id="lap-map" class="lap-map"></div>
-          <p class="rpm-help">Cada color es una vuelta; la gruesa es la referencia (botón <b>ref.</b> para cambiarla).
+          <p class="cmp-help">Cada color es una vuelta; la gruesa es la referencia (botón <b>ref.</b> para cambiarla).
             Arrastra en una gráfica para ampliar un tramo, doble clic para ver la vuelta entera.
             En la primera gráfica: si la línea sube, esa vuelta pierde tiempo en ese tramo; si baja, gana.</p>
         </div>
       </aside>
-      <div class="rpm-main">
-        <div id="lap-table" class="rpm-table"></div>
-        <div id="lap-hint" class="rpm-hint"></div>
+      <div class="cmp-main">
+        <div id="lap-table" class="cmp-table"></div>
+        <div id="lap-hint" class="cmp-hint"></div>
         <div id="lap-charts" class="panels"></div>
       </div>
     </section>
@@ -147,7 +128,6 @@
         <tr><td><kbd>Esc</kbd></td><td>volver o cerrar</td></tr>
         <tr><td><kbd>R</kbd> <kbd>M</kbd> <kbd>H</kbd></td><td>resumen, mapa, valores</td></tr>
         <tr><td><kbd>V</kbd></td><td>comparar vueltas superpuestas (Esc para volver)</td></tr>
-        <tr><td><kbd>P</kbd></td><td>pasadas a fondo contra rpm (Esc para volver)</td></tr>
         <tr><td><kbd>T</kbd></td><td>modo tele: todo más grande, 150 / 175 / 200 % / normal</td></tr>
         <tr><td>Clic en la trazada</td><td>lleva el cursor a ese punto</td></tr>
         <tr><td><kbd>＋</kbd> en una gráfica</td><td>añadir cualquier dato grabado a esa gráfica</td></tr>

@@ -5,16 +5,17 @@
 // where the lap loses time and drops where it gains. Colour = lap, line
 // style = signal (continuous = measured, dashed = target). A mini map shows
 // where on the track the cursor is.
-// Panel buttons / keys (move, fold, full screen) are the Contra rpm ones.
 import { api } from "./api.js";
 import { escapeHtml, fmtLap } from "./format.js";
-import { RpmView } from "./rpm_view.js";
-import { state } from "./state.js";
+import { projectTrack } from "./lap_map.js";
+import { layout } from "./layout.js";
+import { state, tvZoom } from "./state.js";
 
 const css = getComputedStyle(document.documentElement);
 const cssVar = (name) => css.getPropertyValue(name).trim();
 const C = { ink2: cssVar("--ink-2"), grid: cssVar("--line-soft"), axis: cssVar("--line"), ink3: cssVar("--ink-3") };
 const FONT = '400 12px "IBM Plex Sans", "Segoe UI", sans-serif';
+const HEIGHT = 170;
 const SLOTS = 7;
 const SYNC = "ams-lap";
 const FOLD_KEY = "ams.lap.sideFolded";
@@ -171,7 +172,7 @@ export class LapView {
 
   renderList() {
     if (!this.res) {
-      this.list.innerHTML = `<div class="rpm-none">Esta sesión no tiene vueltas completas para comparar.
+      this.list.innerHTML = `<div class="cmp-none">Esta sesión no tiene vueltas completas para comparar.
         Revisa la meta en el resumen (Mover meta).</div>`;
       return;
     }
@@ -183,7 +184,7 @@ export class LapView {
       const isRef = l.n === this.res.ref_n;
       const odd = isOdd(l);
       return `<div class="lap-row${isRef ? " ref" : ""}">
-        <label class="rpm-pull"${slot ? ` style="--c:${this.color(slot)}"` : ""}>
+        <label class="cmp-pull"${slot ? ` style="--c:${this.color(slot)}"` : ""}>
           <input type="checkbox" data-n="${l.n}" ${slot ? "checked" : ""} ${isRef ? "disabled" : ""}>
           <span class="sw"></span>
           <span class="what">Vuelta ${l.n} · <b class="num">${fmtLap(l.time_s)}</b>
@@ -225,7 +226,7 @@ export class LapView {
     const xs = this.res.d;
     for (const def of this.layout.order.map((id) => CHARTS.find((c) => c.id === id))) {
       const el = document.createElement("article");
-      el.className = "panel rpm-panel" + (this.layout.collapsed[def.id] ? " collapsed" : "");
+      el.className = "panel cmp-panel" + (this.layout.collapsed[def.id] ? " collapsed" : "");
       el.dataset.id = def.id;
       el.innerHTML = `<div class="panel-head"><span class="panel-title">${escapeHtml(def.title)}</span>
         <span class="panel-unit">${escapeHtml(def.unit)}${def.note ? ` · ${escapeHtml(def.note)}` : ""}</span>
@@ -235,7 +236,7 @@ export class LapView {
           <button data-act="collapse" title="Plegar / desplegar">▾</button>
           <button data-act="max" title="Pantalla completa (F). Esc para volver">⤢</button>
         </div></div>
-        <div class="rpm-vals"></div><div class="panel-body"></div>`;
+        <div class="cmp-vals"></div><div class="panel-body"></div>`;
       el.querySelector(".panel-tools").addEventListener("click", (e) => {
         const act = e.target.closest("button")?.dataset.act;
         if (act) this.panelAction(el, act);
@@ -243,7 +244,7 @@ export class LapView {
       el.addEventListener("mouseenter", () => { this.hoverPanel = el; });
       el.addEventListener("mouseleave", () => { if (this.hoverPanel === el) this.hoverPanel = null; });
       this.chartsEl.appendChild(el);
-      this.heads.push({ def, el: el.querySelector(".rpm-vals") });
+      this.heads.push({ def, el: el.querySelector(".cmp-vals") });
       const series = [{ label: "m" }];
       const data = [xs];
       for (const s of sel) {
@@ -319,11 +320,11 @@ export class LapView {
   renderLegends() {
     const sel = this.ordered();
     for (const { def, el } of this.heads) {
-      el.innerHTML = `<span class="rpm-at">${this.atLabel()}</span>` + sel.map((s) => {
+      el.innerHTML = `<span class="cmp-at">${this.atLabel()}</span>` + sel.map((s) => {
         const vals = def.lines.map(([signal]) =>
           signal === DELTA ? fmtSigned(this.value(s, signal), def.d) : fmt(this.value(s, signal), def.d));
         const shown = def.lines.length > 1 ? `<b>${vals[0]}</b> <span class="dim">/ ${vals[1]}</span>` : `<b>${vals[0]}</b>`;
-        return `<span class="rpm-chip" style="--c:${this.color(s.slot)}"><span class="sw"></span>` +
+        return `<span class="cmp-chip" style="--c:${this.color(s.slot)}"><span class="sw"></span>` +
           `<span class="who">${escapeHtml(this.name(s.n))}</span>${shown}</span>`;
       }).join("");
     }
@@ -352,35 +353,29 @@ export class LapView {
   renderMap() {
     const r = this.res;
     if (!r || !r.lat.length) { this.mapEl.innerHTML = ""; return; }
-    const W = 260, H = 190, pad = 10;
-    const lat0 = r.lat.find((v) => v !== null) ?? 0;
-    const k = Math.cos((lat0 * Math.PI) / 180);
-    const px = r.lon.map((v) => (v === null ? null : v * k));
-    const py = r.lat;
-    const ok = (i) => px[i] !== null && py[i] !== null;
-    const xsOk = px.filter((v) => v !== null), ysOk = py.filter((v) => v !== null);
-    const x0 = Math.min(...xsOk), x1 = Math.max(...xsOk), y0 = Math.min(...ysOk), y1 = Math.max(...ysOk);
-    const s = Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - 2 * pad) / (y1 - y0 || 1));
-    const ox = (W - (x1 - x0) * s) / 2, oy = (H - (y1 - y0) * s) / 2;
-    this.proj = (i) => [ox + (px[i] - x0) * s, H - (oy + (py[i] - y0) * s)];
+    const W = 260;
+    const { points, height } = projectTrack(r.lat, r.lon, layout.mapRotation || 0, { width: W, maxHeight: 190, pad: 14 });
+    this.points = points;
+    const H = height.toFixed(1);
     let path = "";
     let pen = false;
     r.d.forEach((_, i) => {
-      if (!ok(i)) { pen = false; return; }
-      const [x, y] = this.proj(i);
+      if (!points[i]) { pen = false; return; }
+      const [x, y] = points[i];
       path += `${pen ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`;
       pen = true;
     });
     const ticks = [];
     for (let m = 250; m < r.length_m - 50; m += 250) {
       const i = Math.round(m / r.step_m);
-      if (i < r.d.length && ok(i)) {
-        const [x, y] = this.proj(i);
+      if (points[i]) {
+        const [x, y] = points[i];
+        const end = x > W - 28;          // no room on the right: label on the left
         ticks.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.8" class="tick"/>` +
-          `<text x="${(x + 4).toFixed(1)}" y="${(y - 3).toFixed(1)}">${m}</text>`);
+          `<text x="${(end ? x - 4 : x + 4).toFixed(1)}" y="${(y - 3).toFixed(1)}"${end ? ' text-anchor="end"' : ""}>${m}</text>`);
       }
     }
-    const [sx, sy] = ok(0) ? this.proj(0) : [0, 0];
+    const [sx, sy] = points[0] || [0, 0];
     this.mapEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Trazada de la vuelta de referencia">
       <path d="${path}" class="trace"/>${ticks.join("")}
       <rect x="${(sx - 4).toFixed(1)}" y="${(sy - 4).toFixed(1)}" width="8" height="8" class="finish"><title>Meta</title></rect>
@@ -392,13 +387,78 @@ export class LapView {
   moveDot() {
     const dot = this.mapEl.querySelector("#lap-dot");
     const i = this.cursorIdx;
-    if (!dot || i === null || !this.proj || this.res.lat[i] === null) return;
-    const [x, y] = this.proj(i);
+    if (!dot || i === null || !this.points?.[i]) return;
+    const [x, y] = this.points[i];
     dot.setAttribute("cx", x.toFixed(1));
     dot.setAttribute("cy", y.toFixed(1));
   }
 
+  // ---- move / fold / maximize (same buttons and keys as the main charts) ---------------
+
+  panelAction(el, act) {
+    const id = el.dataset.id;
+    if (act === "max") this.toggleMax(el);
+    else if (act === "collapse") {
+      this.layout.collapsed[id] = el.classList.toggle("collapsed");
+      this.saveLayout();
+      if (!this.layout.collapsed[id]) requestAnimationFrame(() => this.resize());
+    } else if (act === "up" || act === "down") {
+      const order = this.layout.order;
+      const i = order.indexOf(id);
+      const j = i + (act === "up" ? -1 : 1);
+      if (j < 0 || j >= order.length) return;
+      [order[i], order[j]] = [order[j], order[i]];
+      this.saveLayout();
+      const y = el.getBoundingClientRect().top;
+      this.renderCharts();
+      // keep the moved chart under the mouse
+      const moved = this.chartsEl.querySelector(`[data-id="${id}"]`);
+      window.scrollBy(0, moved.getBoundingClientRect().top - y);
+    }
+  }
+
   saveLayout() { localStorage.setItem(LAYOUT_KEY, JSON.stringify(this.layout)); }
+
+  toggleMax(el) {
+    if (this.maxPanel && this.maxPanel !== el) this.toggleMax(this.maxPanel);
+    const on = el.classList.toggle("maximized");
+    this.maxPanel = on ? el : null;
+    document.body.style.overflow = on ? "hidden" : "";
+    requestAnimationFrame(() => this.resize());
+  }
+
+  /** Esc: leave full screen. True when there was something to restore. */
+  restore() {
+    if (!this.maxPanel) return false;
+    this.toggleMax(this.maxPanel);
+    return true;
+  }
+
+  /** F: the chart under the mouse, or the maximized one. */
+  maxUnderMouse() {
+    const el = this.hoverPanel || this.maxPanel;
+    if (el) this.toggleMax(el);
+  }
+
+  plotEl(u) { return u.root.closest(".cmp-panel"); }
+
+  height(el) {
+    if (!el.classList.contains("maximized")) return HEIGHT;
+    const used = el.querySelector(".panel-head").offsetHeight + el.querySelector(".cmp-vals").offsetHeight;
+    return Math.max(200, window.innerHeight / tvZoom - used - 30);
+  }
+
+  width(el) {
+    return el?.classList.contains("maximized") ? Math.max(300, el.clientWidth - 32) : Math.max(300, this.chartsEl.clientWidth);
+  }
+
+  resize() {
+    this.plots.forEach((p) => {
+      const el = this.plotEl(p);
+      p.setSize({ width: this.width(el), height: this.height(el) });
+    });
+    this.placeCursor();
+  }
 }
 
 /** Horizontal line at 0 s on the delta chart. */
@@ -414,9 +474,4 @@ function zeroLine(u) {
   ctx.lineTo(u.bbox.left + u.bbox.width, y);
   ctx.stroke();
   ctx.restore();
-}
-
-// Same panel behaviour as the Contra rpm charts (move, fold, full screen, sizes).
-for (const m of ["panelAction", "toggleMax", "restore", "maxUnderMouse", "plotEl", "height", "width", "resize"]) {
-  LapView.prototype[m] = RpmView.prototype[m];
 }

@@ -131,12 +131,6 @@ def test_lapcompare_without_laps(client, session_id):
     assert r.status_code == 400 and "vueltas" in r.json()["detail"]
 
 
-def test_pulls_endpoint(client, session_id):
-    res = client.get(f"/api/sessions/{session_id}/pulls").json()
-    assert res["step_rpm"] == 50
-    assert res["pulls"] == []      # the synthetic rpm only wobbles 3000-3490: no full-throttle pull
-
-
 def test_setup_save_edit_list_and_validation(client, session_id, logs_root):
     url = f"/api/sessions/{session_id}/setup"
     body = {"name": " T3 L40 Sat100 ", "crown": 72, "dcf": "fk1_100_100_-250", "ls_uH": 40,

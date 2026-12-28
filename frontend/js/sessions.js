@@ -124,7 +124,7 @@ export class Sessions {
         <td class="num">${energyCell(s, "ah", 2)}</td>
         <td class="num">${energyCell(s, "kwh", 3)}</td>
         <td class="notes" title="${escapeHtml(st.notes || "")}">${escapeHtml(st.notes || "")}</td>
-        <td>${s.remote ? "" : `<button class="small ghost" data-edit="${escapeHtml(s.id)}" title="Nombre y configuración">✎ Editar</button>`}</td>
+        <td class="edit">${s.remote ? "" : `<button class="small ghost" data-edit="${escapeHtml(s.id)}" title="Nombre y configuración">✎ Editar</button>`}</td>
       </tr>`);
     }
     this.table.innerHTML = `<table>${head}${out.join("")}</table>`;

@@ -22,7 +22,7 @@ from AMS_Viewer.decimate import minmax, value_at
 from AMS_Viewer.lapcompare import MAX_LAPS, lap_traces
 from AMS_Viewer.laps import Gate, Track, auto_gate, manual_gate
 from AMS_Viewer.limits import LIMITS
-from AMS_Viewer import pulls as pulls_mod
+from AMS_Viewer.pulls import count_pulls
 from AMS_Viewer.shared import Shared
 from AMS_Viewer.stats import laps_report, session_energy
 from AMS_Viewer.store import Store, StoreError
@@ -116,7 +116,7 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
     def refresh_derived(session_id: str) -> Dict[str, object]:
         """Pulls and energy of the sessions table, stored in session.json."""
         meta, data = store.meta(session_id), session_data(session_id)
-        for key, value in (("pulls_n", len(pulls_mod.find_pulls(data))), ("energy", session_energy(data))):
+        for key, value in (("pulls_n", count_pulls(data)), ("energy", session_energy(data))):
             if meta.get(key) != value:
                 meta = store.update_meta(session_id, key, value)
         return meta
@@ -220,19 +220,6 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
                 value = value_at(c.t, c.v, t, 3.0 * c.gap_s)
                 values[cid] = None if value is None else round(value, 4)
         return {"t": t, "values": values}
-
-    @app.get("/api/sessions/{session_id}/pulls")
-    def pulls(session_id: str):
-        """Full-throttle pulls, each signal averaged per rpm bin (Contra rpm view)."""
-        out = []
-        for p in pulls_mod.find_pulls(session_data(session_id)):
-            out.append({**{k: p[k] for k in ("n", "rpm_start", "rpm_max")},
-                        "t0": round(p["t0"], 3), "t1": round(p["t1"], 3),
-                        "vbat_start": None if p["vbat_start"] is None else round(p["vbat_start"], 1),
-                        "vbat_min": None if p["vbat_min"] is None else round(p["vbat_min"], 1),
-                        "rpm": p["rpm"],
-                        "series": {k: _clean(v, 3) for k, v in p["series"].items()}})
-        return {"step_rpm": pulls_mod.RPM_STEP, "pulls": out}
 
     @app.get("/api/sessions/{session_id}/track")
     def track(session_id: str):

@@ -9,7 +9,6 @@ import { TrackMap } from "./map.js";
 import { Sessions } from "./sessions.js";
 import { SetupForm, setupSummary } from "./setup.js";
 import { LapView } from "./lap_view.js";
-import { RpmView } from "./rpm_view.js";
 import { on, setView, state, tvZoom } from "./state.js";
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +19,6 @@ const map = new TrackMap($("map"), { onPick: (t) => charts.showCursor(t) });
 const tower = new LapTower($("tower"), { onSelect: selectLap, onPickGate: pickGate, onAutoGate: autoGate, onCompare: () => toggleLaps(true) });
 const setupForm = new SetupForm({ toast, onSaved: (id, setup) => setupSaved(id, setup) });
 const sessions = new Sessions({ onOpen: (id) => openSession(id), onEdit: (id, opts) => setupForm.open(id, opts), toast });
-const rpmView = new RpmView($("rpm-view"), { toast });
 const lapView = new LapView($("lap-view"), { toast });
 
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -64,7 +62,6 @@ async function openSession(id) {
   charts.build();
   requestAnimationFrame(() => map.invalidate());
   requestCursorValues(Math.min(1, meta.duration_s));
-  rpmView.reset();
   lapView.reset();
 }
 
@@ -92,7 +89,6 @@ function setupSaved(id, setup) {
     renderHeader(state.meta);
   }
   if (sessions.isOpen) sessions.refresh();
-  rpmView.setupChanged(id, setup);
 }
 
 function renderBanners(m) {
@@ -183,11 +179,10 @@ on("cursor", () => {
 
 function applyVisibility() {
   const has = !!state.sessionId;
-  const rpm = rpmView.open || lapView.open;     // an overlay view replaces the time charts
-  $("btn-rpm").setAttribute("aria-pressed", rpmView.open);
+  const comparing = lapView.open;     // replaces the time charts
   $("btn-laps").setAttribute("aria-pressed", lapView.open);
-  $("panels").hidden = rpm;
-  if (rpm) {
+  $("panels").hidden = comparing;
+  if (comparing) {
     ["deck", "cursorbar", "btn-add-chart"].forEach((id) => { $(id).hidden = true; });
     return;
   }
@@ -203,20 +198,11 @@ function applyVisibility() {
   setTimeout(() => { map.invalidate(); charts.onResize(); }, 80);
 }
 
-/** Contra rpm view: replaces the time charts until closed (button, P or Esc). */
-function toggleRpm(force) {
-  if (!state.sessionId) return;
-  const open = force ?? !rpmView.open;
-  if (open) { if (lapView.open) lapView.hide(); rpmView.show(); } else rpmView.hide();
-  applyVisibility();
-  if (!open) requestAnimationFrame(() => charts.build());
-}
-
-/** Comparar vueltas view: same idea (button, V or Esc). */
+/** Comparar vueltas view: replaces the time charts until closed (button, V or Esc). */
 function toggleLaps(force) {
   if (!state.sessionId) return;
   const open = force ?? !lapView.open;
-  if (open) { if (rpmView.open) rpmView.hide(); lapView.show(); } else lapView.hide();
+  if (open) lapView.show(); else lapView.hide();
   applyVisibility();
   if (!open) requestAnimationFrame(() => charts.build());
 }
@@ -293,7 +279,6 @@ $("btn-add-chart").addEventListener("click", () => charts.addCustom());
 $("btn-deck").addEventListener("click", () => toggle("deckVisible"));
 $("btn-map").addEventListener("click", toggleMap);
 $("btn-hud").addEventListener("click", () => toggle("hudVisible"));
-$("btn-rpm").addEventListener("click", () => toggleRpm());
 $("btn-laps").addEventListener("click", () => toggleLaps());
 $("btn-reset").addEventListener("click", () => (state.selectedLap ? selectLap(null) : charts.resetZoom()));
 $("btn-help").addEventListener("click", () => { $("help").hidden = false; });
@@ -360,7 +345,6 @@ document.addEventListener("keydown", (e) => {
     else if (!$("help").hidden) $("help").hidden = true;
     else if (!$("drawer").hidden) sessions.close();
     else if (!$("panels-menu").hidden || !$("files-menu").hidden || !$("picker").hidden) closePopovers();
-    else if (rpmView.open) { if (!rpmView.restore()) toggleRpm(false); }
     else if (lapView.open) { if (!lapView.restore()) toggleLaps(false); }
     else if (!charts.restore() && state.selectedLap) selectLap(null);
     return;
@@ -369,9 +353,7 @@ document.addEventListener("keydown", (e) => {
   if (k.toLowerCase() === "t") { cycleTv(); return; }
   if (!state.sessionId) return;
   const key = k.toLowerCase();
-  if (key === "p") { toggleRpm(); return; }
   if (key === "v") { toggleLaps(); return; }
-  if (rpmView.open) { if (key === "f") rpmView.maxUnderMouse(); return; }
   if (lapView.open) { if (key === "f") lapView.maxUnderMouse(); return; }
   if (key === "m") toggleMap();
   else if (key === "r") toggle("deckVisible");
@@ -436,7 +418,6 @@ function toast(message, error = false) {
     const lapN = params.get("lap");                // #s=<id>&lap=3 opens on that lap
     const lap = lapN && state.laps?.laps.find((l) => l.kind === "lap" && String(l.n) === lapN);
     if (lap) selectLap(lap);
-    if (params.get("v") === "rpm") toggleRpm(true);   // #s=<id>&v=rpm opens the Contra rpm view
     if (params.get("v") === "laps") toggleLaps(true); // #s=<id>&v=laps opens Comparar vueltas
     if (params.get("v") === "sessions") sessions.open();   // #s=<id>&v=sessions opens the sessions page
     return;

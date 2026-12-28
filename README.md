@@ -98,8 +98,7 @@ in the header):
 - stored as `"setup"` in the session's `session.json` (with `edited_at`); the
   recording, the CSVs and the folder name are never changed, so links
   (`#s=<folder>`) keep working. Edit it again any time to correct a mistake;
-- shown in the header, the sessions table and the Contra rpm view (each pull
-  is named by its session).
+- shown in the header and the sessions table.
 
 ## Team database (shared folder in Google Drive)
 
@@ -184,23 +183,6 @@ From WSL the Drive letter is not mounted by default: use the Windows launcher.
 | **Layout** | order, toggles and map / values visibility are kept in the browser (localStorage) |
 | **Keys** | `← →` pan · `+ −` zoom around the cursor · `M` map · `H` values · `T` modo tele · `?` help |
 
-**Contra rpm** (button in the top bar, key `P`, `Esc` to go back; link
-`#s=<session>&v=rpm`). Finds the full-throttle pulls (throttle ≥ 90 % for
-1 s while the rpm climb 1000 or more; only the rising part) and draws par
-(real / pedido), Nm per ampere (par real / Is), Id (real / consigna), Is,
-modulation index, apparent Lq and Vbat **against rpm**, averaged every 50 rpm.
-Iq (real / consigna) too. Every chart has ↑ ↓ ▾ ⤢ like the main ones
-(order and folding remembered; `F` / `Esc` for full screen).
-
-- Pulls from other sessions are added from the list, so L40 / L60 / L80
-  overlay; each colour is one pull, named by its session (name or setup).
-- Values at the cursor rpm: in a row under each chart title and in the table
-  at the top. The cursor starts at the highest rpm every selected pull
-  reached, so values show without touching the mouse.
-- The pull list on the left folds (◀ / ▶; remembered).
-- To pick the Ls: compare at similar Vbat; the one with most Nm/A without
-  oscillating wins (test plan doc, section 5.2).
-
 **Comparar vueltas** (button in the top bar, *Comparar* in the lap tower,
 key `V`, `Esc` to go back; link `#s=<session>&v=laps`). The timed laps of
 the open session overlaid **against the metres from the finish line**, to
@@ -219,8 +201,9 @@ see where one lap gains or loses against another.
   are ticked at the start; up to 7 at a time, one colour each.
 - Drag on a chart to zoom a stretch on all of them, double click for the
   whole lap. The table at the top and a mini map of the reference lap
-  (marks every 250 m) follow the cursor.
-- Same chart buttons and keys as Contra rpm (↑ ↓ ▾ ⤢, `F`, list folds).
+  (marks every 250 m, turned like the main map) follow the cursor.
+- Same chart buttons and keys as the main charts (↑ ↓ ▾ ⤢, `F` / `Esc`; order and
+  folding remembered). The lap list on the left folds (◀ / ▶).
 - Where the GPS dropped out the lines break: no value is made up.
 
 **Modo tele** (key `T`; link `?tv=150`). The same viewer scaled up to be read
@@ -313,7 +296,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   | `data.py` | CSV → numpy arrays per channel, plus the cache |
   | `channels.py` | labels, units, domains |
   | `derived.py` | computed channels (power, Is, \|U\|, U máx, modulation index, Lq) |
-  | `pulls.py` | full-throttle pulls and their signals per 50 rpm (Contra rpm view) |
+  | `pulls.py` | counts the full-throttle pulls (Pasadas column) |
   | `lapcompare.py` | laps on a grid every 5 m from the line, scaled to the reference lap (Comparar vueltas) |
   | `decimate.py` | min/max per bucket, so peaks are never lost |
   | `limits.py` | the limits above |
@@ -323,12 +306,12 @@ dashboard limits (Testing_FK1), pinned in the same test.
   `POST /api/sessions/import`, `GET /api/sessions/{id}` (catalog),
   `POST …/share`, `PUT /api/shared` (team folder), `POST /api/shared/fetch`,
   `PUT …/setup` (bike setup, validated), `GET /api/setups` (setups used),
-  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/pulls`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
+  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
 - **Frontend** (`frontend/`, plain ES modules, no build):
   - uPlot 1.6.30 for the charts, Leaflet 1.9.4 for the map (`vendor/LICENSES.md`);
   - `charts.js` for zoom, cursor and layout;
   - `chart_panel.js` for one panel;
-  - `rpm_view.js` for the Contra rpm view, `lap_view.js` for Comparar vueltas;
+  - `lap_view.js` for Comparar vueltas, `lap_map.js` for its mini map;
   - `tv_boot.js` for the modo tele scale;
   - `sessions.js` for the sessions page, `team_db.js` for its team database strip, `setup.js` for the bike setup form and labels;
   - `map.js`, `hud.js`, `app.js`.
