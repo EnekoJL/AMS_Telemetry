@@ -218,6 +218,8 @@ kbd { font: 500 11.5px var(--font); border: 1px solid var(--line); border-radius
 .an-row[data-state="crit"] b { color: var(--critical); } .an-row[data-state="crit"] i { background: var(--critical); }
 .an-hud { left: 8px; bottom: 8px; display: flex; align-items: center; gap: 1.4em; padding: .7em 1.1em; }
 .an-engine { display: grid; gap: .45em; width: 21em; }
+.an-engine[hidden], .an-temps[hidden], .an-rpm[hidden] { display: none; }
+.an-dial.no-rpm .an-revs, .an-dial.no-rpm .red { display: none; }
 .an-engine .an-row em { height: .8em; }
 .an-engine .an-row b { font-size: 1.3em; min-width: 3.9em; }
 .an-lean { display: grid; grid-template-columns: auto auto; column-gap: .7em; align-items: center; pointer-events: auto; }

@@ -21,7 +21,7 @@
     <div id="session-info" class="session"></div>
     <nav class="actions">
       <button id="btn-sessions" class="ghost">Sesiones</button>
-      <label class="btn btn-brand" title="Abrir una grabación .bin de la SD">Subir grabación<input id="file-input" type="file" accept=".bin" hidden></label>
+      <label class="btn btn-brand" title="Abrir una grabación .bin de la SD o un CSV de RaceBox">Subir grabación<input id="file-input" type="file" accept=".bin,.csv" hidden></label>
       <span class="vsep"></span>
       <div class="seg" role="group" aria-label="Vistas">
         <button id="btn-deck" aria-pressed="true" title="Resumen, mapa y vueltas (R)">Resumen</button>
@@ -113,7 +113,7 @@
     <div class="drawer-body">
       <section id="team-db" class="team-db"></section>
       <div id="session-table" class="session-table"></div>
-      <div id="dropzone" class="dropzone">Suelta aquí una grabación <b>.bin</b> o haz clic para elegirla</div>
+      <div id="dropzone" class="dropzone">Suelta aquí una grabación <b>.bin</b> (o un CSV de RaceBox) o haz clic para elegirla</div>
       <h3>Grabaciones sin importar (AMS_Telemetry/logs)</h3>
       <ul id="loose-list" class="session-list"></ul>
     </div>
@@ -145,7 +145,7 @@
     </div>
   </div>
 
-  <div id="drop-overlay" class="drop-overlay" hidden>Suelta la grabación .bin</div>
+  <div id="drop-overlay" class="drop-overlay" hidden>Suelta la grabación</div>
   <div id="toast" class="toast" hidden role="status"></div>
 
   <script src="vendor/uPlot.iife.min.js"></script>

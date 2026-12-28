@@ -10,6 +10,7 @@ from AMS_Viewer.lapcompare import GPS_HOLD_S, cumulative_distance
 from AMS_Viewer.laps import Track
 from AMS_Viewer.motion import compute
 from AMS_Viewer.pulls import MAX_HOLD_S, on_grid
+from AMS_Viewer.stats import LEAN_MEASURED_ID
 
 SIGNALS = {"speed_kmh": "gps.speed_kmh", "throttle_pct": "inverter.throttle_pct",
            "torque_Nm": "inverter.torque_actual_Nm", "rpm": "inverter.rpm", "power_kW": "inverter.power_kW",
@@ -25,6 +26,10 @@ def frames(data: SessionData, track: Track) -> Tuple[Dict[str, np.ndarray], Opti
     out = {"t": m.t, "x": m.x, "y": m.y, "heading_deg": m.heading_deg, "lean_deg": m.lean_deg, "dist_m": dist,
             **{k: on_grid(data.channels.get(cid), m.t, GPS_HOLD_S if cid.startswith("gps.") else MAX_HOLD_S)
                for k, cid in SIGNALS.items()}}
+    measured = data.channels.get(LEAN_MEASURED_ID)
+    if measured is not None and len(m.t):
+        lean = np.interp(m.t, measured.t, measured.v)
+        out["lean_deg"] = np.where(np.isfinite(m.lean_deg), lean, np.nan)
     here = circuits.find(track.lat0, track.lon0, m.x, m.y, np.isfinite(m.heading_deg)) if len(m.t) else None
     if here:
         out.update({k: here.pop(k) for k in ("x", "y", "z", "slope_pct")})        # drawn position: lean and laps keep the GPS one

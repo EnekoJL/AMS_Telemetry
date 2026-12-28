@@ -8,6 +8,7 @@
 // on the panel's header tick.
 //   series: { ch, slot | ref, dash?, on?, added? }   ref:true = grey reference
 //   line (a limit, not a signal); on:false = off by default;
+//   onlyIfData:true = no chip in the recordings that do not have it
 //   added:true = series added after the first release (layout.js: it shows up
 //   even where the user had saved this panel's toggles before)
 
@@ -15,8 +16,8 @@ export const PANELS = [
   { id: "speed", title: "Velocidad", unit: "km/h", domain: "power",
     series: [{ ch: "gps.speed_kmh", slot: 3 }] },
   // Estimated from the GPS (motion.py): + = right, - = left.
-  { id: "lean", title: "Inclinación estimada (izquierda − / derecha +)", unit: "°", domain: "gps",
-    series: [{ ch: "gps.lean_deg", slot: 7 }] },
+  { id: "lean", title: "Inclinación (izquierda − / derecha +)", unit: "°", domain: "gps",
+    series: [{ ch: "gps.lean_deg", slot: 7 }, { ch: "racebox.lean_deg", slot: 4, onlyIfData: true, added: true }] },
   { id: "rpm", title: "RPM", unit: "rpm", domain: "power",
     series: [{ ch: "inverter.rpm", slot: 1 }] },
   { id: "throttle", title: "Acelerador", unit: "%", domain: "power", height: 110,

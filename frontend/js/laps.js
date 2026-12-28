@@ -33,7 +33,7 @@ export class LapTower {
     } else {
       body = `<ol class="laps">${laps.map((l) => this.row(l, best, worst)).join("")}</ol>`;
     }
-    const gateText = !gate ? "Sin meta" : gate.source === "manual" ? "Meta marcada a mano" : "Meta propuesta automáticamente";
+    const gateText = !gate ? "Sin meta" : gate.source === "manual" ? "Meta marcada a mano" : gate.source === "racebox" ? "Meta del RaceBox" : "Meta propuesta automáticamente";
     const foot = `<div class="tower-foot"><span class="grow">${gateText}</span>
       ${timed.length >= 2 ? `<button class="small" data-act="compare" title="Vueltas superpuestas contra los metros desde la meta (V)">Comparar</button>` : ""}
       ${gate && gate.source === "manual" ? `<button class="small ghost" data-act="auto">Volver a automática</button>` : ""}

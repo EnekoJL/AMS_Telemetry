@@ -100,6 +100,14 @@ export class Animation {
     const g = state.laps?.gate, r = this.ride;
     const circuit = this.circuits.get(r.circuit?.id) ?? null;
     this.$(".an-sample").hidden = !this.sample;
+    // a RaceBox session has GPS and lean only: no empty bars
+    const has = (...keys) => keys.some((k) => r[k]?.some((v) => v !== null));
+    this.$(".an-engine").hidden = !this.sample && !has("throttle_pct", "torque_Nm", "power_kW");
+    this.$(".an-temps").hidden = !this.sample && !has(...TEMPS.map(([k]) => k), "pack_V", "battery_A");
+    this.$(".an-rpm").hidden = !this.sample && !has("rpm");
+    this.$(".an-dial").classList.toggle("no-rpm", this.$(".an-rpm").hidden);
+    this.$(".an-lean small").textContent = r.lean_measured ? "inclinación" : "inclinación est.";
+    this.$(".an-lean").title = r.lean_measured ? "Medida por el RaceBox" : "Estimada con el GPS (velocidad y curva): no cuenta cómo se descuelga el piloto";
     this.scene.setTrack(r, this.window, this.sample ? { x: circuit.x[0], y: circuit.y[0] } : g && { x: (g.lon - r.lon0) * r.k_lon, y: (g.lat - r.lat0) * r.k_lat, heading_deg: g.heading_deg }, circuit);
     const bar = this.$(".an-pos");
     bar.min = t0;
@@ -260,9 +268,9 @@ export class Animation {
         <div class="an-temps">${TEMPS.map(([key, label]) => bar(key, label)).join("")}
           <hr>${bar("pack", "Pack")}<div class="an-row"><span>Corriente</span><b class="num an-amps">—</b></div></div>
         <div class="an-hud">
-          <div class="an-lean" title="Estimada con el GPS (velocidad y curva): no cuenta cómo se descuelga el piloto">
+          <div class="an-lean">
             <svg viewBox="0 0 100 56"><path d="M10.2 29 A46 46 0 0 1 89.8 29"/><g class="an-needle"><line x1="50" y1="52" x2="50" y2="12"/></g></svg>
-            <b class="num">—</b><span class="an-side"></span><small>inclinación est.</small></div>
+            <b class="num">—</b><span class="an-side"></span><small></small></div>
           <div class="an-engine">${bar("gas", "Puño")}${bar("torque", "Par")}${bar("power", "Potencia")}</div>
         </div>
         <div class="an-dial"><svg viewBox="0 0 140 140">

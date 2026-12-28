@@ -21,6 +21,7 @@ CUT_LAP_SHARE = 0.1       # a lap this much shorter / longer than the median is 
 PACK_CAPACITY_AH = 75.0   # capacity test of 2026-12-10 (logs/..._gekko): 75 Ah at 25 A to 2.64 V
 CURRENT_ID = "inverter.inverter_battery_current_A"
 POWER_ID = "inverter.power_kW"
+LEAN_MEASURED_ID = "racebox.lean_deg"     # else the estimate of motion.py
 
 
 def _window(c: Optional[Channel], t0: float, t1: float):
@@ -117,6 +118,7 @@ def window_stats(data: SessionData, track: Track, t0: float, t1: float) -> Dict[
     cell_min, cell_min_t = _extreme(ch("bms.cell_min_V"), t0, t1, "min")
     cell_max, cell_max_t = _extreme(ch("bms.cell_max_V"), t0, t1, "max")
     pack_start, pack_end = _first_last(ch("bms.pack_V") or ch("inverter.battery_voltage_V"), t0, t1)
+    lean = ch(LEAN_MEASURED_ID) or ch("gps.lean_deg")
     vmax, _ = _extreme(ch("gps.speed_kmh"), t0, t1, "max")
     return {
         "duration_s": _r(t1 - t0, 3),
@@ -124,8 +126,8 @@ def window_stats(data: SessionData, track: Track, t0: float, t1: float) -> Dict[
         "moving_s": _r(moving_s, 1),
         "speed_max_kmh": _r(vmax, 1),
         "speed_avg_kmh": _r(km / (moving_s / 3600.0), 1) if moving_s > 0 else None,
-        "lean_right_deg": _r(_extreme(ch("gps.lean_deg"), t0, t1, "max")[0], 0),
-        "lean_left_deg": _r(_extreme(ch("gps.lean_deg"), t0, t1, "min")[0], 0),
+        "lean_right_deg": _r(_extreme(lean, t0, t1, "max")[0], 0),
+        "lean_left_deg": _r(_extreme(lean, t0, t1, "min")[0], 0),
         "rpm_max": _r(_extreme(ch("inverter.rpm"), t0, t1, "max")[0], 0),
         "ah_out": _r(e["ah_out"], 3),
         "ah_regen": _r(e["ah_regen"], 3),

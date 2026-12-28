@@ -1,7 +1,7 @@
 """Session folders under logs/: one per uploaded .bin.
 
     logs/YYYY-MM-DD_HH-MM-SS[_N]/
-        <original>.bin       the recording, as uploaded
+        <original>.bin       the recording, as uploaded (or a RaceBox .csv: racebox.py)
         <table>.csv          every table AMS_Parser decodes
         summary.txt          the AMS_Parser summary
         session.json         metadata (this module)
@@ -24,7 +24,7 @@ from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
 
 from AMS_Parser.convert import convert
 from AMS_Parser.main import format_summary
-from AMS_Viewer import __version__
+from AMS_Viewer import __version__, racebox
 
 SESSION_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(_\d+)?$")
 # What the user says about the bike for a recording (session.json "setup").
@@ -46,13 +46,17 @@ class StoreError(Exception):
 
 
 def sanitize_filename(name: str) -> str:
-    """Base name only, [A-Za-z0-9._-], at most 80 characters, must end in .bin."""
+    """Base name only, [A-Za-z0-9._-], at most 80 characters, .bin or (RaceBox) .csv.
+    A .csv always starts with RaceBox, so it is never one of the decoded tables."""
     base = Path((name or "").replace("\\", "/")).name
     safe = SAFE_NAME_RE.sub("_", base).lstrip(".")
-    if not safe.lower().endswith(".bin") or len(safe) <= 4:
-        raise StoreError(400, "Solo se aceptan grabaciones .bin")
+    ext = safe[-4:].lower()
+    if ext not in (".bin", ".csv") or len(safe) <= 4:
+        raise StoreError(400, "Solo se aceptan grabaciones .bin o CSV de RaceBox")
+    if ext == ".csv" and not safe.lower().startswith("racebox_"):
+        safe = "RaceBox_" + safe
     if len(safe) > 80:
-        safe = safe[:76] + ".bin"
+        safe = safe[:76] + ext
     return safe
 
 
@@ -232,6 +236,8 @@ class Store:
 
     def _decode_and_place(self, work: Path, bin_path: Path, digest: str, size: int,
                           origin: Optional[Dict[str, object]] = None) -> str:
+        if bin_path.suffix.lower() == ".csv":
+            return self._place(work, *self._decode_racebox(work, bin_path, digest, size))
         try:
             result = convert(bin_path, work)
         except (OSError, ValueError) as exc:
@@ -261,6 +267,27 @@ class Store:
             "decode_errors": result.decode_errors, "rows_per_table": result.rows_per_table,
             "viewer_version": __version__,
         }
+        return self._place(work, start, meta)
+
+    def _decode_racebox(self, work: Path, path: Path, digest: str, size: int) -> Tuple[datetime, Dict[str, object]]:
+        try:
+            result = racebox.convert(path, work)
+        except (OSError, ValueError, csv.Error) as exc:
+            raise StoreError(400, f"No se pudo leer: {exc}") from exc
+        (work / "summary.txt").write_text(
+            f"{path.name}: RaceBox (GPS + IMU), {result.rows} rows, {result.skipped} skipped, {result.duration_s:.1f} s\n", encoding="utf-8")
+        meta = {
+            "id": None, "recorder": "RaceBox", "source_name": path.name, "size_B": size, "sha256": digest,
+            "uploaded_at": self._now().isoformat(timespec="seconds"),
+            "start_utc": result.start.strftime("%Y-%m-%dT%H:%M:%SZ"), "date_source": "gps",
+            "duration_s": round(result.duration_s, 3), "sim_data": False, "fw_version": None,
+            "records": result.rows, "lost_records": 0, "rows_per_table": result.rows_per_table, "viewer_version": __version__,
+        }
+        if result.gate:
+            meta["gate"] = result.gate
+        return result.start, meta
+
+    def _place(self, work: Path, start: datetime, meta: Dict[str, object]) -> str:
         base = start.strftime("%Y-%m-%d_%H-%M-%S")
         with self._lock:
             session_id, n = base, 2

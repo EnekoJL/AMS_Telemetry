@@ -25,7 +25,7 @@ from AMS_Viewer.laps import M_PER_DEG_LAT, Gate, Track, auto_gate, manual_gate
 from AMS_Viewer.limits import LIMITS
 from AMS_Viewer.pulls import count_pulls
 from AMS_Viewer.shared import Shared
-from AMS_Viewer.stats import laps_report, normal_laps, session_energy
+from AMS_Viewer.stats import LEAN_MEASURED_ID, laps_report, normal_laps, session_energy
 from AMS_Viewer.store import Store, StoreError
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -252,7 +252,7 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
         track = track_of(data)
         out, circuit = frames(data, track)
         return {"lat0": track.lat0, "lon0": track.lon0, "k_lon": track.k, "k_lat": M_PER_DEG_LAT, "circuit": circuit,
-                **{k: _clean(v, 3) for k, v in out.items()}}
+                "lean_measured": LEAN_MEASURED_ID in data.channels, **{k: _clean(v, 3) for k, v in out.items()}}
 
     @app.get("/api/circuits")
     def circuit_list():

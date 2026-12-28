@@ -118,6 +118,7 @@ export class ChartPanel {
     chips.innerHTML = "";
     const enabled = new Set(this.plotIds());
     for (const s of this.seriesDefs()) {
+      if (!s.available && this.def.series.some((d) => d.ch === s.ch && d.onlyIfData)) continue;
       const b = document.createElement("button");
       b.className = "chip" + (enabled.has(s.ch) ? "" : " off") + (s.extra ? " extra" : "");
       b.dataset.ch = s.ch;

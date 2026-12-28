@@ -2,7 +2,7 @@
 
     <shared folder>/
         telemetria_ams.json                    marks the folder as ours, with the database id
-        grabaciones/<date>_<sha8>_<name>.bin   the raw recording, never changed
+        grabaciones/<date>_<sha8>_<name>.bin   the raw recording, never changed (.csv = RaceBox)
         grabaciones/<date>_<sha8>_<name>.json  what it is (sha256, duration, who shared it)
         cambios/<sha16>_<time>_<random>.json   one file per edit: fields, author, time
         modelo/moto.glb                        3D bike of the animation (optional, put there by hand)
@@ -42,7 +42,7 @@ IGNORED = {"desktop.ini", ".ds_store", "thumbs.db"}
 
 DB_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-BIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.bin$")
+BIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(bin|csv)$")
 TEXT_MAX = {"name": 80, "notes": 500, "dcf": 120}
 ENTRY_KEYS = ("start_utc", "date_source", "duration_s", "sim_data", "fw_version", "source_name",
               "size_B", "lost_records", "pulls_n", "energy")
@@ -57,7 +57,7 @@ def _valid_field(field: str, value: object) -> bool:
     if field == "gate":
         return value is None or (isinstance(value, dict)
                                  and all(_number(value.get(k)) for k in ("lat", "lon", "heading_deg", "half_width_m"))
-                                 and value.get("source") in ("manual", "auto"))
+                                 and value.get("source") in ("manual", "auto", "racebox"))
     group, _, name = field.partition(".")
     if group != "setup" or name not in SETUP_FIELDS:
         return False
@@ -319,7 +319,7 @@ class Shared:
     def _publish(self, session_id: str, meta: Dict[str, object]) -> None:
         source = self.store.session_dir(session_id) / str(meta["source_name"])
         stem = f"{session_id[:19]}_{meta['sha256'][:8]}_{Path(str(meta['source_name'])).stem}"
-        dest = self.root / RECORDINGS / f"{stem}.bin"
+        dest = self.root / RECORDINGS / f"{stem}{source.suffix.lower()}"
         if not (dest.is_file() and dest.stat().st_size == meta["size_B"]):
             tmp = dest.with_name(dest.name + ".part")
             shutil.copyfile(source, tmp)

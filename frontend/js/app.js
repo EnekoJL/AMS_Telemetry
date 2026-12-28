@@ -83,7 +83,7 @@ function renderHeader(meta) {
     `<button id="btn-setup" class="setup-chip${summary ? "" : " empty"}" title="Nombre y configuración de la moto en esta sesión (editar)">` +
     `${summary ? escapeHtml(summary) : "＋ Configuración de la moto"} ✎</button>` +
     (m.sim_data ? `<span class="sim-pill">SIM</span>` : "") +
-    `<span class="meta">${fmtDuration(meta.duration_s)} de grabación${escapeHtml(src)}, ${escapeHtml(m.source_name)}, firmware ${escapeHtml(m.fw_version || "?")}${m.debug_build ? " (Debug)" : ""}</span>`;
+    `<span class="meta">${fmtDuration(meta.duration_s)} de grabación${escapeHtml(src)}, ${escapeHtml(m.source_name)}, ${m.recorder ? `grabada con ${escapeHtml(m.recorder)}` : `firmware ${escapeHtml(m.fw_version || "?")}${m.debug_build ? " (Debug)" : ""}`}</span>`;
   $("btn-setup").addEventListener("click", () => setupForm.open(state.sessionId));
 }
 

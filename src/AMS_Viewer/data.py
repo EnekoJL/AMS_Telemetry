@@ -123,7 +123,7 @@ def build_from_csvs(session_dir: Path) -> SessionData:
     duration = 0.0
     for csv_path in sorted(session_dir.glob("*.csv")):
         table = csv_path.stem
-        if table in ch.SKIP_TABLES:
+        if table in ch.SKIP_TABLES or table.lower().startswith("racebox_"):      # the uploaded file itself
             continue
         cols = read_table(csv_path)
         t = cols.get("time_s")

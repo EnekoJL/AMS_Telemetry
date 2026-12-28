@@ -54,6 +54,11 @@ CATALOG: Dict[str, ChannelDef] = {
     "gps.fix_valid": ChannelDef("Fix GPS", "", GPS),
     "gps.latitude": ChannelDef("Latitud", "°", GPS),
     "gps.longitude": ChannelDef("Longitud", "°", GPS),
+    # RaceBox (racebox.py)
+    "racebox.lean_deg": ChannelDef("Inclinación (RaceBox)", "°", GPS),
+    "racebox.altitude_m": ChannelDef("Altitud (RaceBox)", "m", GPS),
+    "racebox.g_vertical": ChannelDef("G vertical (RaceBox)", "g", GPS),
+    "racebox.roll_rate_dps": ChannelDef("Giro de inclinación (RaceBox)", "°/s", GPS),
     # Sevcon
     "inverter.rpm": ChannelDef("RPM", "rpm", POWER),
     "inverter.throttle_pct": ChannelDef("Acelerador", "%", POWER),

@@ -21,7 +21,8 @@ ON_TRACK_M = 25.0         # GPS error + half a road
 MIN_SHARE = 0.6           # of the moving points on the road: the rest is the box, the paddock
 MARGIN_M = 0.4            # a corrected ride stays this far inside the white line
 GPS_ERROR_M = 5.0         # further out than this it is a real way off the road (box, run-off): not corrected
-MAX_SHIFT_M = 3.0         # of the whole ride
+MAX_SHIFT_M = 4.0         # most the slow drift of the GPS is taken to be
+DRIFT_S = 40.0            # it changes over this time
 EASE_S = 1.0              # the correction comes and goes over this time
 SLOPE_M = 10.0            # the slope is taken over this distance each way
 
@@ -64,49 +65,82 @@ def place(circuit: dict, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.n
     return dist, z, pct
 
 
-def _outside(circuit: dict, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(metres beyond the edge less MARGIN_M, negative = inside; unit vector x, y back to the road)."""
-    cx, cy, left, right = (np.asarray(circuit[k], float) for k in ("x", "y", "left_m", "right_m"))
-    tx, ty = np.roll(cx, -1) - np.roll(cx, 1), np.roll(cy, -1) - np.roll(cy, 1)
-    norm = np.hypot(tx, ty)
-    out, bx, by = np.full(len(x), -np.inf), np.zeros(len(x)), np.zeros(len(x))
-    ok = np.flatnonzero(np.isfinite(x) & np.isfinite(y))
-    for part in np.array_split(ok, len(ok) // 2000 + 1):
-        dx, dy = x[part, None] - cx, y[part, None] - cy
-        i = np.argmin(dx * dx + dy * dy, axis=1)
-        row = np.arange(len(part))
-        nx, ny = -ty[i] / norm[i], tx[i] / norm[i]                  # to the left
-        side = dx[row, i] * nx + dy[row, i] * ny
-        sign = np.where(side - left[i] > -side - right[i], 1.0, -1.0)
-        out[part] = np.where(sign > 0, side - left[i], -side - right[i]) + MARGIN_M
-        bx[part], by[part] = -sign * nx, -sign * ny
-    return out, bx, by
+class _Edges:
+    """Distance of the points of a ride to the edges of the road. The nearest station of
+    every point is searched once; later calls move it a little, only look around it."""
+
+    def __init__(self, circuit: dict, x: np.ndarray, y: np.ndarray) -> None:
+        self.cx, self.cy, self.left, self.right = (np.asarray(circuit[k], float) for k in ("x", "y", "left_m", "right_m"))
+        tx, ty = np.roll(self.cx, -1) - np.roll(self.cx, 1), np.roll(self.cy, -1) - np.roll(self.cy, 1)
+        norm = np.hypot(tx, ty)
+        self.nx, self.ny = -ty / norm, tx / norm                    # to the left
+        self.near = np.array([-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5])
+        self.ok = np.flatnonzero(np.isfinite(x) & np.isfinite(y))
+        self.i = np.zeros(len(self.ok), int)
+        for part in np.array_split(np.arange(len(self.ok)), len(self.ok) // 2000 + 1):
+            p = self.ok[part]
+            self.i[part] = np.argmin((x[p, None] - self.cx) ** 2 + (y[p, None] - self.cy) ** 2, axis=1)
+
+    def outside(self, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(metres beyond the edge less MARGIN_M, negative = inside; unit vector x, y back to the road)."""
+        out, bx, by = np.full(len(x), -np.inf), np.zeros(len(x)), np.zeros(len(x))
+        px, py = x[self.ok], y[self.ok]
+        around = (self.i[:, None] + self.near) % len(self.cx)
+        best = np.argmin((px[:, None] - self.cx[around]) ** 2 + (py[:, None] - self.cy[around]) ** 2, axis=1)
+        i = around[np.arange(len(best)), best]
+        side = (px - self.cx[i]) * self.nx[i] + (py - self.cy[i]) * self.ny[i]
+        over_left, over_right = side - self.left[i], -side - self.right[i]
+        sign = np.where(over_left > over_right, 1.0, -1.0)
+        out[self.ok] = np.maximum(over_left, over_right) + MARGIN_M
+        bx[self.ok], by[self.ok] = -sign * self.nx[i], -sign * self.ny[i]
+        return out, bx, by
+
+
+def _to_correct(out: np.ndarray) -> np.ndarray:
+    """Metres outside, 0 inside and along every excursion that went further than GPS_ERROR_M."""
+    push = np.maximum(out, 0)
+    ends = np.flatnonzero(np.diff(np.r_[0, push > 0, 0]))
+    for a, b in zip(ends[::2], ends[1::2]):
+        if push[a:b].max() > GPS_ERROR_M:
+            push[a:b] = 0
+    return push
+
+
+def _drift(edges: _Edges, x: np.ndarray, y: np.ndarray, moving: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Error of the GPS along the ride, metres to add: it wanders over minutes, so it is
+    fitted every DRIFT_S / 2 on the points that are outside, with the rest holding it back."""
+    at = np.arange(len(x)) / RATE_HZ
+    nodes = np.arange(0, at[-1] + DRIFT_S / 2, DRIFT_S / 2) if len(x) else np.zeros(1)
+    weight = np.exp(-0.5 * ((at - nodes[:, None]) / DRIFT_S) ** 2) * moving
+    hold = 0.1 * weight.sum(1) + 1e-6
+    shift = np.zeros((len(nodes), 2))
+    sx = sy = np.zeros(len(x))
+    for _ in range(15):
+        out, bx, by = edges.outside(x + sx, y + sy)
+        use = np.flatnonzero((_to_correct(out) > 0) & moving)
+        if len(use) < 10:
+            break
+        w, b, e = weight[:, use], np.c_[bx[use], by[use]], out[use]
+        a = np.einsum("nk,ki,kj->nij", w, b, b) + hold[:, None, None] * np.eye(2)
+        shift += np.linalg.solve(a, np.einsum("nk,ki,k->ni", w, b, e)[..., None])[..., 0]
+        shift *= np.minimum(1.0, MAX_SHIFT_M / np.maximum(np.hypot(*shift.T), 1e-9))[:, None]
+        sx, sy = np.interp(at, nodes, shift[:, 0]), np.interp(at, nodes, shift[:, 1])
+    return sx, sy
 
 
 def keep_on_road(circuit: dict, x: np.ndarray, y: np.ndarray, moving: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """The ride as drawn on the road: the GPS is 1 to 4 m off, enough to put an apex on the
-    grass. First one shift for the whole ride, then what is still outside is eased in.
+    grass. First its slow drift is taken off, then what is still outside is eased in.
     Points more than GPS_ERROR_M out, and the whole excursion around them, stay as recorded."""
-    x, y, shift = x.copy(), y.copy(), np.zeros(2)
-    for _ in range(15):                                             # least squares on the points outside
-        out, bx, by = _outside(circuit, x + shift[0], y + shift[1])
-        use = moving & (out > 0) & (out < GPS_ERROR_M)
-        if use.sum() < 10:
-            break
-        b = np.c_[bx[use], by[use]]
-        shift += np.linalg.solve(b.T @ b + 0.1 * moving.sum() * np.eye(2), b.T @ out[use])
-        shift *= min(1.0, MAX_SHIFT_M / max(np.hypot(*shift), 1e-9))
-    x, y = x + shift[0], y + shift[1]
+    edges = _Edges(circuit, x, y)
+    sx, sy = _drift(edges, x, y, moving)
+    x, y = x + sx, y + sy
     half = max(int(EASE_S * RATE_HZ), 1)
     window = np.hanning(2 * half + 3)[1:-1]
     window /= window.sum()
     for _ in range(4):                                              # a push can uncover the other side of a chicane
-        out, bx, by = _outside(circuit, x, y)
-        push = np.maximum(out, 0)
-        edges = np.flatnonzero(np.diff(np.r_[0, push > 0, 0]))
-        for a, b in zip(edges[::2], edges[1::2]):
-            if push[a:b].max() > GPS_ERROR_M:
-                push[a:b] = 0
+        out, bx, by = edges.outside(x, y)
+        push = _to_correct(out)
         if push.max(initial=0) < 0.05:
             break
         for v, direction in ((x, bx), (y, by)):

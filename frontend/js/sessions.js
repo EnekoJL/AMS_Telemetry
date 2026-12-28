@@ -187,7 +187,7 @@ export class Sessions {
   }
 
   async upload(file) {
-    if (!file.name.toLowerCase().endsWith(".bin")) { this.toast("Solo grabaciones .bin", true); return; }
+    if (!/\.(bin|csv)$/i.test(file.name)) { this.toast("Solo grabaciones .bin o CSV de RaceBox", true); return; }
     const fill = this.bar.querySelector(".upload-fill");
     const text = this.bar.querySelector(".upload-text");
     this.bar.hidden = false;

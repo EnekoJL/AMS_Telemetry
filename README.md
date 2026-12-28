@@ -60,8 +60,10 @@ writes one CSV per record type and prints the integrity summary
 ## Sessions
 
 Upload a `.bin` with **Subir .bin**, by dropping it anywhere on the page, or
-with **Importar** in *Sesiones* for a `.bin` already lying in `logs/`. The
-server then creates:
+with **Importar** in *Sesiones* for a `.bin` already lying in `logs/`. A **RaceBox
+CSV export** (GPS + IMU, no inverter or battery) is uploaded the same way
+(`racebox.py`): its laps start at the finish line of the box, and the lean angle it
+measured moves the 3D bike instead of the estimate. For a `.bin` the server creates:
 
 ```
 logs/2026-01-01_10-00-04/                  date of the first GPS fix (else the file name, else the upload time)
@@ -118,7 +120,7 @@ Drive**. There is no server and no password: whoever can edit that folder is in.
 
 From then on:
 
-- a new `.bin` is shared when it is uploaded (simulated ones are not);
+- a new recording is shared when it is uploaded (simulated ones are not);
 - recordings of the others show as **en Drive**, with their setup and notes; a click
   downloads and decodes them, so nobody stores what they do not open;
 - a saved setup, note or finish line reaches the others when Drive syncs, the next
@@ -206,8 +208,8 @@ of the charts.
   rounded to 1 m in a 5 m grid and are smoothed along the road: good for the hills, not
   for bumps or camber.
   On a known circuit the ride is **drawn on the road**: the GPS is 1 to 4 m off, which put
-  some apexes on the grass, so the whole ride is shifted and what is still outside is eased
-  in (`keep_on_road`). Excursions over 5 m (box, run-off) stay as recorded. Only the drawing
+  some apexes on the grass, so its slow drift is taken off and what is still outside is
+  eased in (`keep_on_road`). Excursions over 5 m (box, run-off) stay as recorded. Only the drawing
   changes: laps, map, speed and lean use the recorded positions. So the distance to the kerb
   in the animation is not a measurement.
   Sources: Ortofoto 2025 ITACyL, Junta de Castilla y León; PNOA photo and MDT height model, CC-BY 4.0 [scne.es](https://www.scne.es);
@@ -345,6 +347,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   | `store.py` | session folders, file names, dedup, import |
   | `shared.py` | team database in a shared folder: recordings, one file per edit, outbox |
   | `data.py` | CSV → numpy arrays per channel, plus the cache |
+  | `racebox.py` | RaceBox CSV export → `gps.csv` + `racebox.csv` |
   | `channels.py` | labels, units, domains |
   | `derived.py` | computed channels (power, Is, \|U\|, U máx, modulation index, Lq) |
   | `motion.py` | smoothed path, heading and lean angle from the GPS |
@@ -406,7 +409,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
 ## Tests
 
 ```bash
-python3 -m pytest -q      # 135 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+python3 -m pytest -q      # 144 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
                           # store, team database, setups, data, pulls, decimation, laps / energy, lean angle, circuits, lap compare, API, limits,
                           # frontend served, frontend labels (tests/js, run with Node when installed)
 ```
