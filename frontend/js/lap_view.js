@@ -6,15 +6,16 @@
 // style = signal (continuous = measured, dashed = target). A mini map shows
 // where on the track the cursor is.
 import { api } from "./api.js";
-import { escapeHtml, fmtLap } from "./format.js";
+import { escapeHtml, fixed, fmtLap } from "./format.js";
 import { projectTrack } from "./lap_map.js";
+import { SLOTS, bestTime, cutLaps, defaultSelection, freeSlot } from "./laps_model.js";
+import { Latest } from "./latest.js";
 import { layout } from "./layout.js";
 import { state, tvZoom } from "./state.js";
 import { C, cssVar } from "./theme.js";
 
 const FONT = '400 12px "IBM Plex Sans", "Segoe UI", sans-serif';
 const HEIGHT = 170;
-const SLOTS = 7;
 const SYNC = "ams-lap";
 const FOLD_KEY = "ams.lap.sideFolded";
 const LAYOUT_KEY = "ams.lap.layout";
@@ -46,13 +47,13 @@ function loadLayout() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(LAYOUT_KEY)) || {}; } catch { /* default */ }
   const ids = CHARTS.map((c) => c.id);
-  const order = (saved.order || []).filter((id) => ids.includes(id));
+  const order = (Array.isArray(saved.order) ? saved.order : []).filter((id) => ids.includes(id));
   ids.forEach((id) => order.includes(id) || order.push(id));
-  return { order, collapsed: saved.collapsed || {} };
+  return { order, collapsed: saved.collapsed && typeof saved.collapsed === "object" ? saved.collapsed : {} };
 }
 
-const fmt = (v, d) => (v === null || v === undefined || Number.isNaN(v) ? "—" : Number(v).toFixed(d));
-const fmtSigned = (v, d) => (v === null || v === undefined ? "—" : `${v > 0 ? "+" : ""}${Number(v).toFixed(d)}`);
+const fmt = (v, d) => (v === null || v === undefined || Number.isNaN(v) ? "—" : fixed(v, d));
+const fmtSigned = (v, d) => (v === null || v === undefined ? "—" : `${Number(fixed(v, d)) > 0 ? "+" : ""}${fixed(v, d)}`);
 
 export class LapView {
   constructor(root, { toast }) {
@@ -65,6 +66,7 @@ export class LapView {
     this.mapEl = root.querySelector("#lap-map");
     this.res = null;              // /lapcompare response of the open session
     this.sid = null;
+    this.requests = new Latest();
     this.selected = new Map();    // lap n -> colour slot
     this.plots = [];
     this.heads = [];
@@ -85,7 +87,7 @@ export class LapView {
     this.open = true;
     this.root.hidden = false;
     if (this.sid !== state.sessionId || !this.res) await this.load(null);
-    this.render();
+    else this.render();
   }
 
   hide() {
@@ -96,8 +98,9 @@ export class LapView {
     this.plots = [];
   }
 
-  /** A new session was opened in the main view. */
+  /** A new session was opened in the main view, or its finish line moved. */
   reset() {
+    this.requests.next();
     this.res = null;
     this.sid = null;
     this.selected.clear();
@@ -115,23 +118,24 @@ export class LapView {
 
   // ---- data ---------------------------------------------------------------------------
 
-  /** Every timed lap on the grid of reference lap `ref` (null = the server's choice). */
+  /** Every timed lap on the grid of reference lap `ref` (null = the server's choice), and draws them. */
   async load(ref) {
-    this.sid = state.sessionId;
-    try {
-      this.res = await api.lapCompare(this.sid, ref);
-    } catch (err) {
-      this.res = null;
-      this.toast(err.message, true);
-      return;
-    }
+    const isCurrent = this.requests.next(), sid = state.sessionId;
+    let res = null, error = null;
+    try { res = await api.lapCompare(sid, ref); } catch (err) { error = err; }
+    if (!isCurrent()) return;
+    this.sid = sid;
+    this.res = res;
+    if (error) this.toast(error.message, true);
+    else this.choose();
+    if (this.open) this.render();
+  }
+
+  /** Keeps the chosen laps that are still there, else the default ones. */
+  choose() {
     const keep = [...this.selected.keys()].filter((n) => this.lap(n));
     if (!keep.length) {
-      // default: the reference and the two fastest laps of normal length after it
-      const L = this.res.length_m;
-      const others = this.res.laps.filter((l) => l.n !== this.res.ref_n && Math.abs(l.length_m - L) <= 0.1 * L)
-        .sort((a, b) => a.time_s - b.time_s).slice(0, 2);
-      keep.push(this.res.ref_n, ...others.map((l) => l.n));
+      keep.push(...defaultSelection(this.res.laps, this.res.ref_n, cutLaps(state.laps)));
     }
     if (!keep.includes(this.res.ref_n)) keep.unshift(this.res.ref_n);
     this.selected.clear();
@@ -143,8 +147,7 @@ export class LapView {
   select(n, on) {
     if (!on) { this.selected.delete(n); return true; }
     if (this.selected.has(n)) return true;
-    const used = new Set(this.selected.values());
-    const slot = [...Array(SLOTS).keys()].map((i) => i + 1).find((s) => !used.has(s));
+    const slot = freeSlot(new Set(this.selected.values()));
     if (!slot) { this.toast(`Como mucho ${SLOTS} vueltas a la vez: quita alguna`, true); return false; }
     this.selected.set(n, slot);
     return true;
@@ -174,13 +177,12 @@ export class LapView {
         Revisa la meta en el resumen (Mover meta).</div>`;
       return;
     }
-    const L = this.res.length_m;
-    const isOdd = (l) => Math.abs(l.length_m - L) > 0.1 * L;     // cut lap: no best, no +time
-    const best = Math.min(...this.res.laps.filter((l) => !isOdd(l)).map((l) => l.time_s));
+    const cut = cutLaps(state.laps);                             // no best, no +time
+    const best = bestTime(this.res.laps, cut);
     this.list.innerHTML = this.res.laps.map((l) => {
       const slot = this.selected.get(l.n);
       const isRef = l.n === this.res.ref_n;
-      const odd = isOdd(l);
+      const odd = cut.has(l.n);
       return `<div class="lap-row${isRef ? " ref" : ""}">
         <label class="cmp-pull"${slot ? ` style="--c:${this.color(slot)}"` : ""}>
           <input type="checkbox" data-n="${l.n}" ${slot ? "checked" : ""} ${isRef ? "disabled" : ""}>
@@ -201,7 +203,6 @@ export class LapView {
       const n = Number(b.dataset.ref);
       this.select(n, true);
       await this.load(n);
-      this.render();
     }));
   }
 

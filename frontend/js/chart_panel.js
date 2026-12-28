@@ -5,11 +5,14 @@ import { C, cssVar } from "./theme.js";
 import { enabledChannels, extraChannels, layout, saveLayout, setEnabledChannels, toggleExtra } from "./layout.js";
 import { CELL_IDS, slotForExtra } from "./panels.js";
 import { escapeHtml, fmtTime, fmtValue, limitClass, limitFor } from "./format.js";
+import { unitFits, unitsOf, withAxis } from "./units.js";
 
 // Whole pixels: uPlot scales only the integer part of a font size ("11.5px" -> "11.8px" at 150 %).
 const FONT = '400 12px "IBM Plex Sans", "Segoe UI", sans-serif';
 const DEFAULT_HEIGHT = 170;
 const LIMIT_TAG = { motor_temp: "motor ", heatsink_temp: "disipador " };
+
+const unitOf = (id) => state.catalog.get(id)?.unit ?? "";
 
 export class ChartPanel {
   constructor(def, mgr) {
@@ -52,18 +55,12 @@ export class ChartPanel {
 
   /** Units on screen, in order: the first is the left axis, the second the right one. */
   units() {
-    const list = this.def.unit !== undefined ? [this.def.unit] : [];
-    for (const id of this.plotIds()) {
-      const u = state.catalog.get(id)?.unit ?? "";
-      if (!list.includes(u)) list.push(u);
-    }
-    return list.slice(0, 2);
+    return unitsOf(this.plotIds(), unitOf, this.def.unit);
   }
 
   scaleOf(id) {
     const units = this.units();
-    const u = state.catalog.get(id)?.unit ?? "";
-    return units.length > 1 && u === units[1] ? "y2" : "y";
+    return units.length > 1 && unitOf(id) === units[1] ? "y2" : "y";
   }
 
   plotIds() {
@@ -73,7 +70,7 @@ export class ChartPanel {
     if (this.def.cells28 && layout.cells28) {
       CELL_IDS.forEach((id) => state.catalog.get(id)?.available && ids.push(id));
     }
-    return ids;
+    return withAxis(ids, unitOf, this.def.unit);
   }
 
   // ---- DOM ------------------------------------------------------------------
@@ -150,6 +147,10 @@ export class ChartPanel {
   toggleChannel(ch) {
     const enabled = enabledChannels(this.def).slice();
     const i = enabled.indexOf(ch);
+    if (i < 0 && !unitFits(this.units(), unitOf(ch))) {
+      this.mgr.toast("Esta gráfica ya tiene dos unidades: quita antes una", true);
+      return;
+    }
     if (i >= 0) enabled.splice(i, 1); else enabled.push(ch);
     setEnabledChannels(this.def.id, enabled);
     this.rebuild();
@@ -267,7 +268,7 @@ export class ChartPanel {
     if (this.abort) this.abort.abort();
     const ctrl = new AbortController();
     this.abort = ctrl;
-    const { t0, t1 } = state.view;
+    const { t0, t1 } = state.view;             // it can be zoomed again before the answer
     const n = Math.round(this.width());
     try {
       const res = await api.series(state.sessionId, this.ids, t0, t1, n, ctrl.signal);
@@ -278,7 +279,7 @@ export class ChartPanel {
       });
       const data = uPlot.join(tables);
       this.plot.setData(data, false);
-      this.plot.setScale("x", { min: t0, max: t1 });
+      this.setXScale();
     } catch (err) {
       if (err.name !== "AbortError") console.warn(this.def.id, err);
     }

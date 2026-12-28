@@ -2,10 +2,12 @@
 
 import io
 import json
+import threading
 from datetime import datetime, timezone
 
 import pytest
 
+from AMS_Viewer import store as store_module
 from AMS_Viewer.store import Store, StoreError, sanitize_filename
 
 
@@ -114,3 +116,66 @@ def test_setup_is_kept_in_session_json_and_grouped(logs_root, make_bin):
     store.set_setup(a, {"name": "", "notes": None})              # emptied -> removed
     assert "setup" not in store.meta(a)
     assert (logs_root / a / "a.bin").read_bytes() == bin_before  # the recording is never touched
+
+
+def test_the_same_file_at_once_is_one_session(logs_root, make_bin):
+    store, path = Store(logs_root), make_bin()
+    together = threading.Barrier(3)
+    find = store._find_by_hash
+
+    def slow_find(digest):                       # nobody sees the others yet when it first looks
+        found = find(digest)
+        if threading.current_thread() not in waited:
+            waited.add(threading.current_thread())
+            together.wait(10)
+        return found
+
+    waited, results = set(), []
+    store._find_by_hash = slow_find
+    threads = [threading.Thread(target=lambda: results.append(_upload(store, path))) for _ in range(3)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len({sid for sid, _ in results}) == 1
+    assert sorted(existed for _, existed in results) == [False, True, True]
+    assert len(store.sessions()) == 1
+
+
+def test_a_file_in_use_is_tried_again(monkeypatch):
+    monkeypatch.setattr(store_module, "BUSY_WAIT_S", 0)
+    tries = []
+
+    def busy(times):
+        tries.append(1)
+        if len(tries) <= times:
+            raise PermissionError("in use")
+        return "done"
+
+    assert store_module._patient(lambda: busy(3)) == "done"
+    tries.clear()
+    with pytest.raises(PermissionError):
+        store_module._patient(lambda: busy(10_000))
+
+
+def test_reading_while_it_is_saved(logs_root, make_bin):
+    """On Windows a file being read cannot be replaced (and the other way round)."""
+    store = Store(logs_root)
+    sid, _ = _upload(store, make_bin())
+    errors, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                store.meta(sid)
+                assert len(store.sessions()) == 1
+            except Exception as exc:
+                errors.append(exc)
+
+    readers = [threading.Thread(target=read) for _ in range(4)]
+    [t.start() for t in readers]
+    try:
+        for i in range(150):
+            store.update_meta(sid, "n", i)
+    finally:
+        stop.set()
+        [t.join() for t in readers]
+    assert errors == [] and store.meta(sid)["n"] == 149

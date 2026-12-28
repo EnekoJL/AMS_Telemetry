@@ -87,7 +87,7 @@ export class SetupForm {
             <input name="name" type="text" maxlength="80" placeholder="p. ej. T3 L40 Sat100" value="${escapeHtml(start.name || "")}"></label>
           ${CONFIG.map(([k, label, unit, attrs]) => `
             <label class="setup-row"><span>${escapeHtml(label)}${unit ? ` <i>${escapeHtml(unit)}</i>` : ""}</span>
-              <input name="${k}" ${attrs} value="${start[k] ?? ""}"></label>`).join("")}
+              <input name="${k}" ${attrs} value="${escapeHtml(start[k] ?? "")}"></label>`).join("")}
           <label class="setup-row wide"><span>Notas</span>
             <textarea name="notes" maxlength="500" rows="2" placeholder="pista húmeda, piloto, lo que se note…">${escapeHtml(start.notes || "")}</textarea></label>
           <datalist id="setup-crowns"><option value="72"><option value="64"><option value="58"></datalist>

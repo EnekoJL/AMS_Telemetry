@@ -10,7 +10,7 @@ from AMS_Viewer.lapcompare import GPS_HOLD_S, cumulative_distance
 from AMS_Viewer.laps import Track
 from AMS_Viewer.motion import compute
 from AMS_Viewer.pulls import MAX_HOLD_S, on_grid
-from AMS_Viewer.stats import LEAN_MEASURED_ID
+from AMS_Viewer.stats import measured_lean
 
 SIGNALS = {"speed_kmh": "gps.speed_kmh", "throttle_pct": "inverter.throttle_pct",
            "torque_Nm": "inverter.torque_actual_Nm", "rpm": "inverter.rpm", "power_kW": "inverter.power_kW",
@@ -28,7 +28,7 @@ def frames(data: SessionData, track: Track) -> Tuple[Dict[str, np.ndarray], Opti
     out = {"t": m.t, "x": m.x, "y": m.y, "heading_deg": m.heading_deg, "lean_deg": m.lean_deg, "dist_m": dist,
             **{k: on_grid(data.channels.get(cid), m.t, {"gps": GPS_HOLD_S, "bms": BMS_HOLD_S}.get(cid.split(".")[0], MAX_HOLD_S))
                for k, cid in SIGNALS.items()}}
-    measured = data.channels.get(LEAN_MEASURED_ID)
+    measured = measured_lean(data)
     if measured is not None and len(m.t):
         lean = np.interp(m.t, measured.t, measured.v)
         out["lean_deg"] = np.where(np.isfinite(m.lean_deg), lean, np.nan)

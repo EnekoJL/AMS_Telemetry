@@ -17,10 +17,11 @@ import json
 import re
 import shutil
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
+from typing import BinaryIO, Callable, Dict, List, Optional, Tuple, TypeVar
 
 from AMS_Parser.convert import convert
 from AMS_Parser.main import format_summary
@@ -35,6 +36,8 @@ NAME_DATE_RE = re.compile(r"(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})")
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]")
 INCOMING = ".incoming"
 CHUNK_B = 1 << 20
+BUSY_TRIES, BUSY_WAIT_S = 25, 0.02
+T = TypeVar("T")
 
 
 class StoreError(Exception):
@@ -83,6 +86,21 @@ def _date_from_name(name: str) -> Optional[datetime]:
         return None
 
 
+def _patient(action: Callable[[], T]) -> T:
+    """Windows refuses to replace a file while another request reads it, and to
+    open it while it is being replaced: try again for a moment."""
+    for _ in range(BUSY_TRIES):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(BUSY_WAIT_S)
+    return action()
+
+
+def _read_meta(path: Path) -> Dict[str, object]:
+    return json.loads(_patient(lambda: path.read_text(encoding="utf-8")))
+
+
 class Store:
     def __init__(self, logs_root: Path, max_upload_B: int = 512 << 20,
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
@@ -103,20 +121,20 @@ class Store:
         return path
 
     def meta(self, session_id: str) -> Dict[str, object]:
-        return json.loads((self.session_dir(session_id) / "session.json").read_text(encoding="utf-8"))
+        return _read_meta(self.session_dir(session_id) / "session.json")
 
     def update_meta(self, session_id: str, key: str, value: object) -> Dict[str, object]:
         """Sets (or with value None removes) one key of session.json."""
         path = self.session_dir(session_id) / "session.json"
         with self._lock:
-            meta = json.loads(path.read_text(encoding="utf-8"))
+            meta = _read_meta(path)
             if value is None:
                 meta.pop(key, None)
             else:
                 meta[key] = value
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-            tmp.replace(path)
+            _patient(lambda: tmp.replace(path))
         return meta
 
     # ---- bike setup (name, crown, Sevcon DCF and parameters, notes) ---------------
@@ -163,7 +181,7 @@ class Store:
         for meta_path in self.root.glob("*/session.json"):
             if SESSION_ID_RE.match(meta_path.parent.name):
                 try:
-                    out.append(json.loads(meta_path.read_text(encoding="utf-8")))
+                    out.append(_read_meta(meta_path))
                 except (OSError, ValueError):
                     continue
         return sorted(out, key=lambda m: str(m.get("id")), reverse=True)
@@ -199,7 +217,7 @@ class Store:
             existing = self._find_by_hash(digest)
             if existing:
                 return existing, True
-            return self._decode_and_place(work, bin_path, digest, size, origin), False
+            return self._decode_and_place(work, bin_path, digest, size, origin)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -235,7 +253,7 @@ class Store:
         return None
 
     def _decode_and_place(self, work: Path, bin_path: Path, digest: str, size: int,
-                          origin: Optional[Dict[str, object]] = None) -> str:
+                          origin: Optional[Dict[str, object]] = None) -> Tuple[str, bool]:
         if bin_path.suffix.lower() == ".csv":
             return self._place(work, *self._decode_racebox(work, bin_path, digest, size))
         try:
@@ -287,13 +305,16 @@ class Store:
             meta["gate"] = result.gate
         return result.start, meta
 
-    def _place(self, work: Path, start: datetime, meta: Dict[str, object]) -> str:
+    def _place(self, work: Path, start: datetime, meta: Dict[str, object]) -> Tuple[str, bool]:
         base = start.strftime("%Y-%m-%d_%H-%M-%S")
         with self._lock:
+            existing = self._find_by_hash(str(meta["sha256"]))      # the same file, uploaded twice at once
+            if existing:
+                return existing, True
             session_id, n = base, 2
             while (self.root / session_id).exists():
                 session_id, n = f"{base}_{n}", n + 1
             meta["id"] = session_id
             (work / "session.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
             work.rename(self.root / session_id)
-        return session_id
+        return session_id, False

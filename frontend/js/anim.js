@@ -3,10 +3,11 @@
 // follow it; with it paused, it follows the cursor of the charts. Another lap can
 // ride along as a ghost (ghost.js), its figures next to the ones of this lap.
 import { api } from "./api.js";
-import { escapeHtml, fmtLap, fmtTime, limitClass, limitFor } from "./format.js";
+import { escapeHtml, fixed, fmtLap, fmtTime, limitClass, limitFor } from "./format.js";
 import { ghostAt, lapPath, placeKey, toFrameOf } from "./ghost.js";
 import { projectTrack } from "./lap_map.js";
 import { lapAt, lapName } from "./laps.js";
+import { Latest } from "./latest.js";
 import { layout } from "./layout.js";
 import { advance, playWindow, sampleRide } from "./ride.js";
 import { riderMoves } from "./rider_pose.js";
@@ -31,13 +32,17 @@ const ROWS = [...ENGINE, ...TEMPS, ...PHASES, ...PACK];
 
 const DIAL = "M32.5 107.5 A53 53 0 1 1 107.5 107.5";       // 270 degrees, open at the bottom
 const rows = (list) => list.map(([key, label]) => `<div class="an-row an-${key}"><span>${label}</span><em><i></i><u></u></em><b class="num">—</b><s class="num"></s></div>`).join("");
-const num = (v, d = 0) => (v === null || v === undefined ? "—" : v.toFixed(d));
+const num = (v, d = 0) => (v === null || v === undefined ? "—" : fixed(v, d));
 const signed = (v, d) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(d)}`;
 
 export class Animation {
-  constructor(el, { onTime, onClose, toast }) {
-    Object.assign(this, { el, onTime, onClose, toast });
+  /** visible: false while another view covers it (it does not start on its own there). */
+  constructor(el, { onTime, onClose, toast, visible = () => true }) {
+    Object.assign(this, { el, onTime, onClose, toast, visible });
     this.scene = null;
+    this.ready = null;          // promise of the scene: built once, whoever asks
+    this.requests = new Latest();
+    this.wanted = null;         // ghost asked for, maybe still loading (setGhost)
     this.ride = null;
     this.ghost = null;          // {ride, lap, label, own} riding along
     this.others = [];           // laps of other sessions that can (api.ghosts)
@@ -59,62 +64,71 @@ export class Animation {
   $(sel) { return this.el.querySelector(sel); }
 
   async show() {
-    const id = state.sessionId;
+    const isCurrent = this.requests.next();                  // else something else was opened, or this closed
     this.el.hidden = false;
-    if (!this.scene) {
-      this.build();
-      try {
-        const { BikeScene, CAMERAS } = await import("./bike3d.js");
-        this.scene = new BikeScene(this.$("canvas"));
-        this.$(".an-cams").innerHTML = Object.entries(CAMERAS).map(([k, c]) => `<button class="small" data-cam="${k}" aria-pressed="${k === this.camera}">${c.label}</button>`).join("");
-      } catch (err) {
-        console.warn("3D", err);
-        this.toast("Este navegador no puede dibujar en 3D", true);
-        this.onClose();
-        return;
-      }
-      this.setRider(localStorage.getItem(RIDER_KEY) !== "0");
-      this.scene.rider.load(this.scene.renderer, "/api/rider-model").then(() => this.paint(0)).catch(() => {});
-      this.scene.loadModel("/api/bike-model").then(() => this.paint(0))
-        .catch(() => { this.$(".an-note").hidden = false; });
-    }
+    this.ready ??= this.load3d();
     try {
-      const sample = this.sample;
-      const ride = await (sample ? api.circuitSample(sample) : api.motion(id));
+      await this.ready;
+    } catch (err) {
+      this.ready = null;
+      if (!isCurrent()) return;
+      console.warn("3D", err);
+      this.toast("Este navegador no puede dibujar en 3D", true);
+      this.onClose();
+      return;
+    }
+    if (!isCurrent()) return;
+    try {
+      const ride = await (this.sample ? api.circuitSample(this.sample) : api.motion(state.sessionId));
       const cid = ride.circuit?.id;
       if (cid && !this.circuits.has(cid)) this.circuits.set(cid, await api.circuit(cid));
-      if (state.sessionId !== id || !this.open || this.sample !== sample) return;      // something else was opened meanwhile
+      if (!isCurrent()) return;
       if (!ride.t.some((_, i) => ride.heading_deg[i] !== null)) throw new Error("Esta grabación no tiene recorrido GPS para animar");
       this.ride = Object.assign(ride, riderMoves(ride));
     } catch (err) {
+      if (!isCurrent()) return;
+      this.sample = null;                                    // opened again, it shows the session
+      this.$(".an-circuit").value = "";
       this.toast(err.message, true);
       this.onClose();
       return;
     }
     this.setLap();
-    this.play();
+    if (this.visible()) this.play();
+  }
+
+  async load3d() {
+    this.build();
+    const { BikeScene, CAMERAS } = await import("./bike3d.js");
+    this.scene = new BikeScene(this.$("canvas"));
+    this.$(".an-cams").innerHTML = Object.entries(CAMERAS).map(([k, c]) => `<button class="small" data-cam="${k}" aria-pressed="${k === this.camera}">${c.label}</button>`).join("");
+    this.setRider(localStorage.getItem(RIDER_KEY) !== "0");
+    this.scene.rider.load(this.scene.renderer, "/api/rider-model").then(() => this.paint(0)).catch(() => {});
+    this.scene.loadModel("/api/bike-model").then(() => this.paint(0))
+      .catch(() => { this.$(".an-note").hidden = false; });
   }
 
   hide() {
+    this.requests.next();
     this.pause();
     this.el.hidden = true;
   }
 
   /** Session closed or changed: nothing of the old one stays. */
   reset() {
+    this.requests.next();
+    this.ride = null;                                        // first: its time means nothing in the new charts
     this.pause();
     this.sample = null;
-    this.ghost = null;
+    this.dropGhost();
     this.others = [];
     this.line = null;
     if (this.scene) this.$(".an-circuit").value = "";
-    this.ride = null;
   }
 
   /** The lap chosen in the tower (it repeats), else the whole session. */
   setLap() {
     if (!this.ride) return;
-    if (this.sample && !this.ride.sample) return;            // still loading
     this.window = this.sample ? { ...playWindow(this.ride, null), loop: true } : playWindow(this.ride, state.selectedLap);
     const { t0, t1 } = this.window;
     const g = state.laps?.gate, r = this.ride;
@@ -137,11 +151,11 @@ export class Animation {
     if (line !== this.line) {                                // another finish line: every lap is another one
       this.line = line;
       this.others = [];
-      if (this.ghost && !this.ghost.auto) this.ghost = null;
+      if (this.wanted !== "best") this.dropGhost();
       if (line && g) this.findOthers(line);
     }
     this.ghostMenu();
-    if (this.ghost?.auto || (!this.ghost && localStorage.getItem(GHOST_KEY) === "best")) this.setGhost("best");
+    if ((this.wanted ?? localStorage.getItem(GHOST_KEY)) === "best") this.setGhost("best");
     const c = this.sample ? null : state.cursorT;
     this.t = c !== null && c > t0 && c < t1 ? c : this.sample || state.selectedLap ? t0 : this.start();
     this.resize();
@@ -155,6 +169,7 @@ export class Animation {
     if ((id || null) === this.sample) return;
     this.pause();
     this.sample = id || null;
+    this.ride = null;                                        // nothing of the other one plays while this loads
     this.$(".an-circuit").value = id || "";
     await this.show();
   }
@@ -173,20 +188,23 @@ export class Animation {
     this.playing = true;
     this.last = null;
     this.icons();
-    requestAnimationFrame((now) => this.tick(now));
+    this.nextFrame();
   }
 
   pause() {
     if (this.playing && this.ride) this.tell();              // the charts stop at this very instant
     this.playing = false;
+    cancelAnimationFrame(this.frame);
     if (this.scene) this.icons();
   }
+
+  nextFrame() { this.frame = requestAnimationFrame((now) => this.tick(now)); }
 
   toggle() { if (this.playing) this.pause(); else this.play(); }
 
   tick(now) {
     if (!this.playing || !this.open) return;
-    if (this.last !== null && now - this.last < MIN_FRAME_MS) { requestAnimationFrame((n) => this.tick(n)); return; }
+    if (this.last !== null && now - this.last < MIN_FRAME_MS) { this.nextFrame(); return; }
     const dt = this.last === null ? 0 : Math.min((now - this.last) / 1000, 0.25);
     this.last = now;
     const next = advance(this.t, dt, this.rate, this.window);
@@ -198,7 +216,7 @@ export class Animation {
       this.tell();
     }
     if (next === null) this.pause();
-    else requestAnimationFrame((n) => this.tick(n));
+    else this.nextFrame();
   }
 
   /** Paused: show the instant t. */
@@ -312,8 +330,10 @@ export class Animation {
 
   /** key: "" none, "best" of this session, "<session>|<lap>" (empty session = this one). */
   async setGhost(key) {
+    const ride = this.ride;
+    if (!ride) return;
     this.wanted = key;
-    const ride = this.ride, laps = (state.laps?.laps ?? []).filter((l) => l.kind === "lap");
+    const laps = (state.laps?.laps ?? []).filter((l) => l.kind === "lap");
     let ghost = null;
     if (key && !this.sample) {
       const cut = key.lastIndexOf("|"), session = cut > 0 ? key.slice(0, cut) : "", n = Number(key.slice(cut + 1));
@@ -334,9 +354,16 @@ export class Animation {
     }
     if (this.wanted !== key || this.ride !== ride) return;       // something else was chosen meanwhile
     this.ghost = ghost;
+    if (!ghost && key) this.wanted = null;                       // it could not be
     this.scene.setGhostLine(ghost?.ride, ghost?.lap);
     this.$(".an-pick").value = ghost?.key ?? "";
     this.paint(0);
+  }
+
+  dropGhost() {
+    this.ghost = null;
+    this.wanted = null;
+    this.scene?.setGhostLine(null);
   }
 
   /** Small map of the played part, turned like the main one. */
@@ -437,13 +464,19 @@ export class Animation {
       this.setGhost(e.target.value);
     });
     this.$(".an-close").addEventListener("click", () => this.onClose());
-    this.$(".an-full").addEventListener("click", () => this.toggleFull());
+    this.$(".an-full").addEventListener("click", (e) => { e.currentTarget.blur(); this.toggleFull(); });
     this.$(".an-rate").addEventListener("change", (e) => { this.rate = Number(e.target.value); e.target.blur(); });
-    this.$(".an-pos").addEventListener("input", (e) => { this.t = Number(e.target.value); this.paint(0); this.tell(); });
+    this.$(".an-pos").addEventListener("input", (e) => {
+      if (!this.ride) return;                                    // another session is loading
+      this.t = Number(e.target.value);
+      this.paint(0);
+      this.tell();
+    });
     this.$(".an-pos").addEventListener("change", (e) => e.target.blur());       // the keys go back to the page
     this.$(".an-cams").addEventListener("click", (e) => {
       const name = e.target.dataset.cam;
       if (!name) return;
+      e.target.blur();
       this.camera = name;
       this.scene.setCamera(name);
       this.$(".an-cams").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.cam === name));

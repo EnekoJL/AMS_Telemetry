@@ -32,6 +32,14 @@ export function playWindow(ride, lap) {
   return lap ? { t0: Math.max(lap.t0, a), t1: Math.min(lap.t1, b), loop: true } : { t0: a, t1: b, loop: false };
 }
 
+/** Heading of the camera, turning after the bike. dt 0 (or no heading yet) = straight there. Always 0 to 360:
+ *  without that, laps to the same side add up and it ends up turning the long way round. */
+export function follow(camera, heading, dt) {
+  if (camera === null || !dt) return heading;
+  const diff = ((heading - camera + 540) % 360) - 180;
+  return (camera + diff * (1 - Math.exp(-dt * 5)) + 360) % 360;
+}
+
 /** Next instant after dt real seconds; at the end it repeats or stops (null). */
 export function advance(t, dt, rate, w) {
   const next = t + dt * rate;

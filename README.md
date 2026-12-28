@@ -125,6 +125,7 @@ From then on:
   downloads and decodes them, so nobody stores what they do not open;
 - a saved setup, note or finish line reaches the others when Drive syncs, the next
   time they open *Sesiones* or a session;
+- a change file that is missing (Drive half synced) never clears what this PC has: a cleared field is written as `null`;
 - without internet everything works as before; the changes wait on the PC and are
   sent later.
 
@@ -441,9 +442,9 @@ dashboard limits (Testing_FK1), pinned in the same test.
 ## Tests
 
 ```bash
-python3 -m pytest -q      # 144 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+python3 -m pytest -q      # 174 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
                           # store, team database, setups, data, pulls, decimation, laps / energy, lean angle, circuits, lap compare, API, limits,
-                          # frontend served, frontend labels (tests/js, run with Node when installed)
+                          # frontend served, frontend logic (tests/js, run with Node when installed; tests/js/lib/page.mjs = a small fake page)
 ```
 
 The tests build synthetic recordings with

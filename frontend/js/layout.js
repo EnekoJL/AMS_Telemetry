@@ -9,13 +9,27 @@ function defaults() {
            cells28: false, mapVisible: true, hudVisible: true, deckVisible: true };
 }
 
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const object = (v) => (isObject(v) ? v : {});
+const lists = (v) => Object.fromEntries(Object.entries(object(v)).filter(([, ids]) => Array.isArray(ids)));
+
+/** What was saved, without the parts that are not what they should be. */
+function checked(saved) {
+  const d = { ...defaults(), ...object(saved) };
+  for (const k of ["hidden", "collapsed"]) d[k] = object(d[k]);
+  for (const k of ["channels", "seen", "extra"]) d[k] = lists(d[k]);
+  for (const k of ["order", "custom"]) if (!Array.isArray(d[k])) d[k] = [];
+  d.custom = d.custom.filter((c) => isObject(c) && typeof c.id === "string" && typeof c.title === "string");
+  return d;
+}
+
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || "null");
     if (!saved) return defaults();
-    const d = { ...defaults(), ...saved };
-    const known = new Set(PANELS.map((p) => p.id).concat((d.custom || []).map((c) => c.id)));
-    const order = (saved.order || []).filter((id) => known.has(id));
+    const d = checked(saved);
+    const known = new Set(PANELS.map((p) => p.id).concat(d.custom.map((c) => c.id)));
+    const order = (isObject(saved) && Array.isArray(saved.order) ? saved.order : []).filter((id) => known.has(id));
     // Panels added later go right after their neighbour in PANELS (else at the end).
     PANELS.forEach((p, i) => {
       if (order.includes(p.id)) return;

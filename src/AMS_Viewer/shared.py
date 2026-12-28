@@ -110,13 +110,15 @@ def _parse_recording(data: Optional[Dict[str, object]]) -> Optional[Dict[str, ob
         return None
     if not _number(data.get("size_B")) or not _number(data.get("duration_s")):
         return None
-    if not SESSION_ID_RE.match(str(data.get("id"))) or _parse_time(str(data.get("start_utc")).replace("Z", "+00:00")) is None:
+    start = _parse_time(str(data.get("start_utc")).replace("Z", "+00:00"))
+    if not SESSION_ID_RE.match(str(data.get("id"))) or start is None:
         return None
     energy = data.get("energy")
     if not (isinstance(energy, dict) and all(v is None or _number(v) for v in energy.values())):
         energy = None
     return {
-        "sha256": data["sha256"], "file": data["file"], "id": data["id"], "start_utc": data["start_utc"],
+        "sha256": data["sha256"], "file": data["file"], "id": data["id"],
+        "start_utc": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "date_source": data.get("date_source") if data.get("date_source") in ("gps", "filename", "upload") else "upload",
         "duration_s": data["duration_s"], "size_B": data["size_B"], "sim_data": data.get("sim_data") is True,
         "source_name": str(data.get("source_name") or data["file"])[:80], "fw_version": str(data.get("fw_version") or "")[:20],
@@ -243,13 +245,16 @@ class Shared:
         return states
 
     @staticmethod
+    def _edited(state: Dict[str, object]) -> Dict[str, str]:
+        return {"edited_at": state["at"].isoformat(timespec="seconds"), "edited_by": state["by"]}
+
+    @staticmethod
     def _setup_of(state: Optional[Dict[str, object]]) -> Optional[Dict[str, object]]:
         if not state:
             return None
         setup = {f[6:]: v for f, v in state["fields"].items() if f.startswith("setup.") and v is not None}
         if setup:
-            setup["edited_at"] = state["at"].isoformat(timespec="seconds")
-            setup["edited_by"] = state["by"]
+            setup.update(Shared._edited(state))
         return setup or None
 
     # ---- writing ------------------------------------------------------------------
@@ -366,9 +371,19 @@ class Shared:
         self.store.update_meta(str(meta["id"]), "shared", self.db_id)
 
     def _apply(self, meta: Dict[str, object], state: Optional[Dict[str, object]]) -> None:
-        setup = self._setup_of(state)
-        gate = state["fields"].get("gate") if state else None
-        for key, value in (("setup", setup), ("gate", gate)):
+        """Only the fields the team's change files name: one that is missing there (Drive
+        half synced, files lost) is not a cleared one, which is written as null."""
+        fields = state["fields"] if state else {}
+        setup = dict(meta.get("setup") or {})
+        for field, value in fields.items():
+            if field.startswith("setup."):
+                setup[field[6:]] = value
+        setup = {k: v for k, v in setup.items() if v is not None}
+        if state and state["at"] is not None:
+            setup.update(self._edited(state))
+        if not any(k in SETUP_FIELDS for k in setup):
+            setup = None
+        for key, value in (("setup", setup), ("gate", fields.get("gate", meta.get("gate")))):
             if meta.get(key) != value:
                 self.store.update_meta(str(meta["id"]), key, value)
 

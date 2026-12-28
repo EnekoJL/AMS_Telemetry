@@ -66,6 +66,11 @@ class Track:
         x, y = self.to_xy(lat, lon)
         return int(np.argmin((self.x - x) ** 2 + (self.y - y) ** 2))
 
+    def distance_m(self, lat: float, lon: float) -> float:
+        """From a point to the nearest fix."""
+        x, y = self.to_xy(lat, lon)
+        return float(np.min(np.hypot(self.x - x, self.y - y)))
+
     def heading_at(self, i: int, span: int = 2) -> float:
         a, b = max(i - span, 0), min(i + span, len(self) - 1)
         dx, dy = self.x[b] - self.x[a], self.y[b] - self.y[a]

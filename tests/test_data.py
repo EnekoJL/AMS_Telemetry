@@ -1,12 +1,14 @@
 """CSV -> channel arrays: TPDO split, NaN rules, derived channels, cache."""
 
 import math
+import os
 
 import numpy as np
 import pytest
 
+from AMS_Viewer import data as data_module
 from AMS_Viewer import derived
-from AMS_Viewer.data import build_from_csvs, load_session, read_table
+from AMS_Viewer.data import CACHE_NAME, SessionCache, build_from_csvs, load_session, read_table
 from AMS_Viewer.store import Store
 from conftest import FRAME_PERIOD_MS, NO_FIX_GPS, SPIKE_FRAME
 
@@ -125,3 +127,31 @@ def test_cache_gives_the_same_data(session_dir):
         assert np.array_equal(first.channels[cid].v, second.channels[cid].v, equal_nan=True)
     assert np.array_equal(first.track_lon, second.track_lon)
     assert first.duration_s == second.duration_s
+
+
+@pytest.mark.parametrize("keep", [0, 5000])
+def test_a_damaged_cache_is_built_again(session_dir, keep):
+    good = load_session(session_dir)
+    cache = session_dir / CACHE_NAME
+    cache.write_bytes(cache.read_bytes()[:keep])
+    again = load_session(session_dir)
+    assert again.channels.keys() == good.channels.keys()
+    assert [p.name for p in cache.parent.iterdir()] == [cache.name]          # no temporary file left
+    with np.load(cache) as npz:
+        assert "__version" in npz.files
+
+
+def test_an_old_cache_is_built_again(session_dir, monkeypatch):
+    load_session(session_dir)
+    monkeypatch.setattr(data_module, "CACHE_VERSION", data_module.CACHE_VERSION + 1)
+    monkeypatch.setattr(data_module, "build_from_csvs", lambda folder: "built")
+    monkeypatch.setattr(data_module, "_save_cache", lambda path, data: None)
+    assert load_session(session_dir) == "built"
+
+
+def test_another_recording_in_the_same_folder_is_not_the_old_one(session_dir):
+    cache = SessionCache()
+    first = cache.get("s", session_dir)
+    assert cache.get("s", session_dir) is first
+    os.utime(session_dir / "summary.txt", ns=(1, 1))                         # imported again
+    assert cache.get("s", session_dir) is not first

@@ -275,3 +275,37 @@ def test_3d_models_come_from_the_team_folder_and_stay(pcs, team, name):
     assert ana.shared.model(name).read_bytes() == b"new one"
     (team / "modelo" / name).unlink()
     assert ana.shared.model(name).read_bytes() == b"new one"      # Drive closed or file gone: the copy
+
+
+def test_missing_change_files_never_clear_what_this_pc_has(pcs, team, make_bin):
+    ana, bea = pcs
+    sid, _ = _shared_session(ana, bea, make_bin)
+    gate = {"lat": 41.47, "lon": -4.99, "heading_deg": 0.0, "half_width_m": 12.0, "source": "manual"}
+    before = ana.store.meta(sid)
+    ana.shared.record_edit(before, ana.store.update_meta(sid, "gate", gate))
+    ana.edit(sid, name="T1", notes="seca")
+    kept = ana.setup(sid)
+    assert kept["name"] == "T1"
+    shutil.rmtree(team / CHANGES)                                    # Drive half synced, or the folder lost
+    fresh = Pc.__new__(Pc)
+    fresh.name, fresh.clock, fresh.store = ana.name, ana.clock, ana.store
+    fresh.shared = Shared(ana.store, now=ana.clock)                  # the viewer started again
+    assert fresh.setup(sid) == kept
+    assert ana.store.meta(sid)["gate"] == gate
+    # an edit made meanwhile brings its own field and touches no other
+    (team / CHANGES).mkdir()
+    fresh.edit(sid, notes="mojada")
+    assert fresh.setup(sid) == {**kept, "notes": "mojada"}
+    assert ana.store.meta(sid)["gate"] == gate
+
+
+def test_date_with_an_offset_is_understood(pcs, team, make_bin):
+    ana, bea = pcs
+    sid = ana.add(make_bin("noname.bin", gps_fix=False))             # without a date of its own
+    ana.shared.share(sid)
+    entry = next((team / RECORDINGS).glob("*.json"))
+    data = json.loads(entry.read_text(encoding="utf-8"))
+    data["start_utc"] = "2026-03-01T12:00:00+02:00"
+    entry.write_text(json.dumps(data), encoding="utf-8")
+    new, _ = bea.shared.fetch(data["sha256"])
+    assert bea.store.meta(new)["start_utc"] == "2026-03-01T10:00:00Z"

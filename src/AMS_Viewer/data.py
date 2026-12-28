@@ -16,10 +16,12 @@ in a small LRU. After loading nothing is mutated, so reads need no lock.
 
 import csv
 import threading
+import uuid
+import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -177,9 +179,12 @@ def _save_cache(path: Path, data: SessionData) -> None:
     arrays[f"{TRACK_ID}__lon"] = data.track_lon
     arrays[f"{TRACK_ID}__speed"] = data.track_speed
     path.parent.mkdir(exist_ok=True)
-    tmp = path.with_name("arrays.tmp.npz")
-    np.savez(tmp, **arrays)
-    tmp.replace(path)
+    tmp = path.with_name(f"arrays.{uuid.uuid4().hex}.tmp.npz")      # two requests can be writing it
+    try:
+        np.savez(tmp, **arrays)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _load_cache(path: Path) -> Optional[SessionData]:
@@ -188,7 +193,7 @@ def _load_cache(path: Path) -> Optional[SessionData]:
             if int(npz["__version"]) != CACHE_VERSION:
                 return None
             arrays = {k: npz[k] for k in npz.files}
-    except (OSError, KeyError, ValueError):
+    except (OSError, KeyError, ValueError, EOFError, zipfile.BadZipFile):      # cut short: built again
         return None
     channels = {}
     for key in arrays:
@@ -217,28 +222,37 @@ def load_session(session_dir: Path) -> SessionData:
     return data
 
 
+def recording_stamp(session_dir: Path) -> int:
+    """Changes when another recording takes the same folder name (summary.txt is written once, on import)."""
+    try:
+        return (session_dir / "summary.txt").stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 class SessionCache:
     """LRU of loaded sessions (one load at a time per session)."""
 
     def __init__(self, size: int = 3) -> None:
         self._size = size
-        self._items: "OrderedDict[str, SessionData]" = OrderedDict()
+        self._items: "OrderedDict[Tuple[str, int], SessionData]" = OrderedDict()
         self._lock = threading.Lock()
-        self._load_locks: Dict[str, threading.Lock] = {}
+        self._load_locks: Dict[Tuple[str, int], threading.Lock] = {}
 
     def get(self, session_id: str, session_dir: Path) -> SessionData:
+        key = (session_id, recording_stamp(session_dir))
         with self._lock:
-            if session_id in self._items:
-                self._items.move_to_end(session_id)
-                return self._items[session_id]
-            load_lock = self._load_locks.setdefault(session_id, threading.Lock())
+            if key in self._items:
+                self._items.move_to_end(key)
+                return self._items[key]
+            load_lock = self._load_locks.setdefault(key, threading.Lock())
         with load_lock:
             with self._lock:
-                if session_id in self._items:
-                    return self._items[session_id]
+                if key in self._items:
+                    return self._items[key]
             data = load_session(session_dir)
             with self._lock:
-                self._items[session_id] = data
+                self._items[key] = data
                 while len(self._items) > self._size:
                     self._items.popitem(last=False)
             return data

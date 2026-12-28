@@ -11,7 +11,7 @@ from typing import Dict, Iterable, List, Tuple
 
 import numpy as np
 
-from AMS_Viewer.data import load_session
+from AMS_Viewer.data import load_session, recording_stamp
 from AMS_Viewer.lapcompare import cumulative_distance
 from AMS_Viewer.laps import Gate, Track, crossings
 from AMS_Viewer.stats import normal_laps
@@ -36,7 +36,7 @@ class Ghosts:
     """Keeps only the GPS track of every session: reading one takes 0.1 to 1 s."""
 
     def __init__(self) -> None:
-        self._tracks: Dict[str, Track] = {}
+        self._tracks: Dict[Tuple[str, int], Track] = {}
         self._lock = Lock()
 
     def laps(self, gate: Gate, sessions: Iterable[Tuple[str, Path]]) -> List[Dict[str, object]]:
@@ -44,14 +44,15 @@ class Ghosts:
         out = []
         with self._lock:
             for session_id, folder in sessions:
-                if session_id not in self._tracks:
+                key = (session_id, recording_stamp(folder))
+                if key not in self._tracks:
                     try:
                         d = load_session(folder)
                     except Exception as exc:                        # one bad recording does not hide the others
                         log.warning("ghosts: %s not read: %s", session_id, exc)
                         continue
-                    self._tracks[session_id] = Track(d.track_t, d.track_lat, d.track_lon, d.track_speed)
-                laps = timed_laps(self._tracks[session_id], gate)
+                    self._tracks[key] = Track(d.track_t, d.track_lat, d.track_lon, d.track_speed)
+                laps = timed_laps(self._tracks[key], gate)
                 if laps:
                     out.append({"id": session_id, "laps": laps})
         return out

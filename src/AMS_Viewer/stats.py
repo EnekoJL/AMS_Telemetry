@@ -109,6 +109,12 @@ def session_energy(data: SessionData) -> Dict[str, Optional[float]]:
     return {"ah": _r(e["ah_net"], 3), "kwh": _r(None if e["wh_net"] is None else e["wh_net"] / 1000.0, 4)}
 
 
+def measured_lean(data: SessionData) -> Optional[Channel]:
+    """Lean of the RaceBox, when it has any value (its column can be empty)."""
+    c = data.channels.get(LEAN_MEASURED_ID)
+    return c if c is not None and c.available else None
+
+
 def window_stats(data: SessionData, track: Track, t0: float, t1: float) -> Dict[str, object]:
     ch = data.channels.get
     dist_m, moving_s = _distance_moving(track, t0, t1)
@@ -118,7 +124,8 @@ def window_stats(data: SessionData, track: Track, t0: float, t1: float) -> Dict[
     cell_min, cell_min_t = _extreme(ch("bms.cell_min_V"), t0, t1, "min")
     cell_max, cell_max_t = _extreme(ch("bms.cell_max_V"), t0, t1, "max")
     pack_start, pack_end = _first_last(ch("bms.pack_V") or ch("inverter.battery_voltage_V"), t0, t1)
-    lean = ch(LEAN_MEASURED_ID) or ch("gps.lean_deg")
+    lean = measured_lean(data) or ch("gps.lean_deg")
+    power_min = _extreme(ch(POWER_ID), t0, t1, "min")[0]
     vmax, _ = _extreme(ch("gps.speed_kmh"), t0, t1, "max")
     return {
         "duration_s": _r(t1 - t0, 3),
@@ -138,8 +145,7 @@ def window_stats(data: SessionData, track: Track, t0: float, t1: float) -> Dict[
         "wh_net": _r(wh_net, 1),
         "wh_per_km": _r(wh_net / km, 1) if wh_net is not None and km > 0.05 else None,
         "power_max_kw": _r(_extreme(ch(POWER_ID), t0, t1, "max")[0], 1),
-        "regen_max_kw": _r(-(_extreme(ch(POWER_ID), t0, t1, "min")[0] or 0.0), 1)
-        if ch(POWER_ID) is not None and _extreme(ch(POWER_ID), t0, t1, "min")[0] is not None else None,
+        "regen_max_kw": _r(None if power_min is None else max(0.0, -power_min), 1),
         "current_max_a": _r(_extreme(ch(CURRENT_ID), t0, t1, "max")[0], 1),
         "pack_start_v": _r(pack_start, 2),
         "pack_end_v": _r(pack_end, 2),

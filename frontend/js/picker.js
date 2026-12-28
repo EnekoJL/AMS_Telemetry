@@ -4,6 +4,7 @@
 import { escapeHtml } from "./format.js";
 import { extraChannels, toggleExtra } from "./layout.js";
 import { state, tvZoom } from "./state.js";
+import { unitFits } from "./units.js";
 
 const TABLE_NAMES = {
   inverter: "Inversor (Sevcon)", bms: "BMS", gps: "GPS", adc: "Sensores", logger_stats: "Logger SD",
@@ -25,7 +26,7 @@ export function openPicker(pop, anchor, panel, onChange) {
     const body = [...groups.entries()].map(([table, list]) => `
       <div class="pick-group">${escapeHtml(TABLE_NAMES[table] || table)}</div>` + list.map((c) => {
         const on = extras.has(c.id);
-        const blocked = !on && units.length >= 2 && !units.includes(c.unit);
+        const blocked = !on && !unitFits(units, c.unit);
         return `<label class="row pick${blocked ? " blocked" : ""}" title="${blocked ? "Esta gráfica ya tiene dos unidades" : escapeHtml(c.id)}">
           <input type="checkbox" data-ch="${escapeHtml(c.id)}" ${on ? "checked" : ""} ${blocked ? "disabled" : ""}>
           <span>${escapeHtml(c.label)}</span><span class="size">${escapeHtml(c.unit)}</span></label>`;

@@ -26,12 +26,13 @@ from AMS_Viewer.laps import M_PER_DEG_LAT, Gate, Track, auto_gate, manual_gate
 from AMS_Viewer.limits import LIMITS
 from AMS_Viewer.pulls import count_pulls
 from AMS_Viewer.shared import BIKE_MODEL, RIDER_MODEL, Shared
-from AMS_Viewer.stats import LEAN_MEASURED_ID, laps_report, normal_laps, session_energy
+from AMS_Viewer.stats import laps_report, measured_lean, normal_laps, session_energy
 from AMS_Viewer.store import Store, StoreError
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 MAX_SERIES_CHANNELS = 64
 MAX_TRACK_POINTS = 20_000
+MAX_GATE_M = 200       # a click for the finish line further from the ride is a mistake
 
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
@@ -44,6 +45,11 @@ def _clean(arr: np.ndarray, digits: int) -> List[Optional[float]]:
     for i in np.flatnonzero(~np.isfinite(a)):
         out[i] = None
     return out
+
+
+def _finite(*values: float) -> None:
+    if not all(math.isfinite(v) for v in values):
+        raise StoreError(400, "Número no válido")
 
 
 def _channel_catalog(data: SessionData) -> List[Dict[str, object]]:
@@ -205,6 +211,7 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
     @app.get("/api/sessions/{session_id}/series")
     def series(session_id: str, ch_ids: str = Query("", alias="ch"), t0: float = 0.0,
                t1: Optional[float] = None, n: int = 1000):
+        _finite(t0)
         data = session_data(session_id)
         ids = [c for c in ch_ids.split(",") if c][:MAX_SERIES_CHANNELS]
         n = min(max(n, 100), 8000)
@@ -220,6 +227,7 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
 
     @app.get("/api/sessions/{session_id}/at")
     def at(session_id: str, t: float):
+        _finite(t)
         data = session_data(session_id)
         values = {}
         for cid, c in data.channels.items():
@@ -264,7 +272,7 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
         track = track_of(data)
         out, circuit = frames(data, track)
         return {"lat0": track.lat0, "lon0": track.lon0, "k_lon": track.k, "k_lat": M_PER_DEG_LAT, "circuit": circuit,
-                "lean_measured": LEAN_MEASURED_ID in data.channels, **{k: _clean(v, 3) for k, v in out.items()}}
+                "lean_measured": measured_lean(data) is not None, **{k: _clean(v, 3) for k, v in out.items()}}
 
     @app.get("/api/circuits")
     def circuit_list():
@@ -311,7 +319,8 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
     @app.get("/api/sessions/{session_id}/lapcompare")
     def lapcompare(session_id: str, laps_q: str = Query("", alias="laps"), ref: Optional[int] = None):
         """Timed laps against the metres from the line, scaled to the reference
-        lap (default: the best one); all timed laps when `laps` is empty."""
+        lap (default: the best one); when `laps` is empty all timed laps, of a very
+        long session the fastest MAX_LAPS (cut ones last)."""
         data = session_data(session_id)
         rep = report(session_id)
         timed = [l for l in rep["laps"] if l["kind"] == "lap"]
@@ -325,6 +334,11 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
         if ref_n not in {l["n"] for l in timed}:
             raise StoreError(400, f"La vuelta {ref_n} no existe en esta sesión")
         chosen = [l for l in timed if not wanted or l["n"] in wanted or l["n"] == ref_n]
+        if not wanted and len(chosen) > MAX_LAPS:
+            whole = {l["n"] for l in normal_laps(timed)}
+            fastest = sorted(timed, key=lambda l: (l["n"] not in whole, l["time_s"]))[:MAX_LAPS]
+            keep = {ref_n, *(l["n"] for l in fastest)}
+            chosen = [l for l in timed if l["n"] in keep]
         if len(chosen) > MAX_LAPS + 1:
             raise StoreError(400, f"Como mucho {MAX_LAPS} vueltas a la vez")
         res = lap_traces(data, track_of(data), chosen, ref_n)
@@ -341,7 +355,11 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
 
     @app.put("/api/sessions/{session_id}/gate")
     def set_gate(session_id: str, req: GateRequest):
-        gate = manual_gate(track_of(session_data(session_id)), req.lat, req.lon)
+        _finite(req.lat, req.lon)
+        ridden = track_of(session_data(session_id))
+        if len(ridden) and ridden.distance_m(req.lat, req.lon) > MAX_GATE_M:
+            raise StoreError(400, "Ese punto está lejos de la trazada: marca la meta sobre ella")
+        gate = manual_gate(ridden, req.lat, req.lon)
         if gate is None:
             raise StoreError(400, "Esta grabación no tiene trazada GPS para poner la meta")
         before = store.meta(session_id)

@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { Charts } from "./charts.js";
 import { escapeHtml, fmtBytes, fmtDuration, setLimits } from "./format.js";
 import { CursorBar } from "./hud.js";
+import { Latest } from "./latest.js";
 import { LapTower, renderSummary } from "./laps.js";
 import { layout, panelDef, resetLayout, saveLayout } from "./layout.js";
 import { TrackMap } from "./map.js";
@@ -15,27 +16,31 @@ import { toggleTheme } from "./theme.js";
 
 const $ = (id) => document.getElementById(id);
 
-const charts = new Charts($("panels"));
+const charts = new Charts($("panels"), { toast });
 const cursorBar = new CursorBar($("cursorbar"));
 const map = new TrackMap($("map"), { onPick: (t) => charts.showCursor(t) });
 const tower = new LapTower($("tower"), { onSelect: selectLap, onPickGate: pickGate, onAutoGate: autoGate, onCompare: () => toggleLaps(true) });
 const setupForm = new SetupForm({ toast, onSaved: (id, setup) => setupSaved(id, setup) });
 const sessions = new Sessions({ onOpen: (id) => openSession(id), onEdit: (id, opts) => setupForm.open(id, opts), toast });
-const anim = new Animation($("anim"), { onTime: (t) => charts.showCursor(t), onClose: () => toggleAnim(false), toast });
+const anim = new Animation($("anim"), { onTime: (t) => charts.showCursor(t), onClose: () => toggleAnim(false), visible: () => !lapView.open, toast });
 const lapView = new LapView($("lap-view"), { toast });
 
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 // ---- session ----------------------------------------------------------------------
 
+const opening = new Latest();
+
 async function openSession(id) {
+  const isCurrent = opening.next();
   let meta, track, laps;
   try {
     [meta, track, laps] = await Promise.all([api.meta(id), api.track(id), api.laps(id)]);
   } catch (err) {
-    toast(`No se pudo abrir ${id}: ${err.message}`, true);
+    if (isCurrent()) toast(`No se pudo abrir ${id}: ${err.message}`, true);
     return;
   }
+  if (!isCurrent()) return;                                // another one was opened meanwhile
   state.sessionId = id;
   state.meta = meta;
   state.catalog = new Map(meta.channels.map((c) => [c.id, c]));
@@ -130,6 +135,7 @@ function applyLaps(report, message) {
   tower.render();
   renderSummary($("summary"), { onClearLap: () => selectLap(null) });
   charts.redraw();
+  lapView.reset();                                         // its laps were timed at the old line
   if (anim.open) anim.setLap();
   if (message) toast(message);
 }
@@ -138,8 +144,10 @@ function pickGate() {
   toggleAnim(false);
   if (!layout.mapVisible) toggleMap();
   map.startPick(async (lat, lon) => {
+    const id = state.sessionId;
     try {
-      const report = await api.setGate(state.sessionId, lat, lon);
+      const report = await api.setGate(id, lat, lon);
+      if (state.sessionId !== id) return;
       const n = report.summary.laps;
       applyLaps(report, n ? `Meta movida: ${n} ${n === 1 ? "vuelta" : "vueltas"}` : "Meta movida: ninguna vuelta completa con esta meta");
     } catch (err) { toast(err.message, true); }
@@ -147,7 +155,11 @@ function pickGate() {
 }
 
 async function autoGate() {
-  try { applyLaps(await api.resetGate(state.sessionId), "Meta automática"); } catch (err) { toast(err.message, true); }
+  const id = state.sessionId;
+  try {
+    const report = await api.resetGate(id);
+    if (state.sessionId === id) applyLaps(report, "Meta automática");
+  } catch (err) { toast(err.message, true); }
 }
 
 // ---- cursor -> strip, chips, map ------------------------------------------------------
@@ -293,7 +305,9 @@ $("btn-files").addEventListener("click", async (e) => {
   if (!state.sessionId) return;
   const anchor = e.currentTarget;
   const id = state.sessionId;
-  const { files } = await api.files(id);
+  let files;
+  try { ({ files } = await api.files(id)); } catch (err) { toast(err.message, true); return; }
+  if (state.sessionId !== id) return;
   showPopover($("files-menu"), anchor,
     `<div class="row"><a href="${api.zipUrl(id)}" download><b>Descargar todo en un zip</b></a></div>` +
     files.map((f) => `<div class="row"><a href="${api.fileUrl(id, f.name)}" download>${escapeHtml(f.name)}</a><span class="size">${fmtBytes(f.size_B)}</span></div>`).join("") +
@@ -372,6 +386,7 @@ document.addEventListener("click", (e) => {
 // ---- keyboard ------------------------------------------------------------------------------
 
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && e.target.closest(".popover")) { closePopovers(); return; }   // from its search box too
   if (e.target.closest("input, select, textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
   if (k === "Escape") {

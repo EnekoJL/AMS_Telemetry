@@ -185,3 +185,23 @@ def test_energy_in_summary_and_sessions_table(client, session_id):
 def test_meta_counts_pulls(client, session_id):
     client.get(f"/api/sessions/{session_id}")
     assert client.get("/api/sessions").json()["sessions"][0]["pulls_n"] == 0
+
+
+def test_numbers_that_are_not_numbers(client, session_id):
+    base = f"/api/sessions/{session_id}"
+    for query in ("at?t=nan", "at?t=inf", "series?ch=inverter.rpm&t0=nan", "series?ch=inverter.rpm&t0=-inf"):
+        assert client.get(f"{base}/{query}").status_code == 400, query
+    assert client.get(f"{base}/series?ch=inverter.rpm&t1=nan").status_code == 200         # to the end
+
+
+def test_the_finish_line_goes_on_the_track(client, session_id):
+    url = f"/api/sessions/{session_id}/gate"
+    before = client.get(f"/api/sessions/{session_id}/laps").json()["gate"]
+    for body in ('{"lat": NaN, "lon": -4.99}', '{"lat": 0, "lon": 0}', '{"lat": 41.48, "lon": -4.99}'):
+        assert client.put(url, content=body, headers={"content-type": "application/json"}).status_code == 400, body
+    assert client.get(f"/api/sessions/{session_id}/laps").json()["gate"] == before
+
+
+def test_no_regeneration_is_zero_not_negative(client, session_id):
+    summary = client.get(f"/api/sessions/{session_id}/laps").json()["summary"]
+    assert summary["power_max_kw"] > 0 and summary["regen_max_kw"] == 0

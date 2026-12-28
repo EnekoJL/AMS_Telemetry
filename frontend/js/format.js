@@ -7,23 +7,30 @@ export function decimalsFor(id, unit) {
   return DECIMALS[unit] ?? 2;
 }
 
+/** toFixed without "-0". */
+export function fixed(v, digits = 0) {
+  const text = Number(v).toFixed(digits);
+  return Number(text) === 0 ? text.replace("-", "") : text;
+}
+
 export function fmtValue(v, id, unit) {
   if (v === null || v === undefined || Number.isNaN(v)) return "—";
-  return Number(v).toFixed(decimalsFor(id, unit));
+  return fixed(v, decimalsFor(id, unit));
 }
 
 /** Seconds -> "m:ss.s" (or "h:mm:ss" past one hour). */
 export function fmtTime(s, decimals = 1) {
   if (s === null || s === undefined || Number.isNaN(s)) return "—";
-  const neg = s < 0 ? "-" : "";
-  s = Math.abs(s);
+  const k = 10 ** decimals, neg = Math.round(s * k) < 0 ? "-" : "";
+  s = Math.round(Math.abs(s) * k) / k;                       // rounded first: never "0:60.0"
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   const ss = sec.toFixed(decimals).padStart(decimals ? 3 + decimals : 2, "0");
   return h ? `${neg}${h}:${String(m).padStart(2, "0")}:${ss.split(".")[0]}` : `${neg}${m}:${ss}`;
 }
 
 export function fmtDuration(s) {
-  const m = Math.floor(s / 60), sec = Math.round(s % 60);
+  s = Math.round(s);
+  const m = Math.floor(s / 60), sec = s % 60;
   return m ? `${m} min ${sec} s` : `${sec} s`;
 }
 
@@ -77,12 +84,13 @@ export function fmtNum(v, decimals = 1) {
   if (!nfCache.has(decimals)) {
     nfCache.set(decimals, new Intl.NumberFormat("es-ES", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }));
   }
-  return nfCache.get(decimals).format(v);
+  return nfCache.get(decimals).format(Number(fixed(v, decimals)));
 }
 
 /** Lap time 83.139 -> "1:23.14" (timing screens use a dot). */
 export function fmtLap(s) {
   if (s === null || s === undefined) return "—";
+  s = Math.round(s * 100) / 100;
   const m = Math.floor(s / 60);
   const rest = (s - m * 60).toFixed(2).padStart(5, "0");
   return `${m}:${rest}`;

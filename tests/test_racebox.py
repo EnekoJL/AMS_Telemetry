@@ -104,3 +104,40 @@ def test_it_travels_through_the_team_database(tmp_path):
     got, existed = bea.fetch(there[0]["sha256"])
     assert not existed and b.meta(got)["recorder"] == "RaceBox" and b.meta(got)["gate"] == a.meta(sid)["gate"]
     json.dumps(b.meta(got))
+
+
+def test_an_empty_lean_column_leaves_the_estimate(client, tmp_path):
+    path = write_csv(tmp_path / "RaceBox_NoLean.csv", lean="")
+    with open(path, "rb") as handle:
+        sid = client.post("/api/sessions", files={"file": (path.name, handle)}).json()["id"]
+    ride = client.get(f"/api/sessions/{sid}/motion").json()
+    assert not ride["lean_measured"]
+    assert max(v for v in ride["lean_deg"] if v is not None) > 10
+    assert client.get(f"/api/sessions/{sid}/laps").json()["summary"]["lean_right_deg"] > 10
+
+
+def test_comparing_the_laps_of_a_very_long_session(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("AMS_Viewer.app.MAX_LAPS", 3)
+    path = write_csv(tmp_path / "RaceBox_Long.csv", laps=6.3)
+    with open(path, "rb") as handle:
+        sid = client.post("/api/sessions", files={"file": (path.name, handle)}).json()["id"]
+    timed = [l for l in client.get(f"/api/sessions/{sid}/laps").json()["laps"] if l["kind"] == "lap"]
+    assert len(timed) >= 5
+    url, slowest = f"/api/sessions/{sid}/lapcompare", max(timed, key=lambda l: l["time_s"])["n"]
+    res = client.get(url).json()
+    assert len(res["laps"]) == 3 and res["ref_n"] in {l["n"] for l in res["laps"]}
+    res = client.get(url, params={"ref": slowest}).json()
+    assert res["ref_n"] == slowest and slowest in {l["n"] for l in res["laps"]} and len(res["laps"]) <= 4
+    assert client.get(url, params={"laps": ",".join(str(l["n"]) for l in timed)}).status_code == 400       # asked for by hand
+
+
+def test_ghosts_of_two_sessions_at_the_same_place(client, tmp_path):
+    ids = []
+    for name, laps in (("RaceBox_A.csv", 3.2), ("RaceBox_B.csv", 4.2)):
+        path = write_csv(tmp_path / name, laps=laps)
+        with open(path, "rb") as handle:
+            ids.append(client.post("/api/sessions", files={"file": (name, handle)}).json()["id"])
+    for mine, other in (ids, ids[::-1]):
+        found = client.get(f"/api/sessions/{mine}/ghosts").json()["sessions"]
+        assert [s["id"] for s in found] == [other]
+        assert all(l["time_s"] == pytest.approx(LAP_S, abs=0.05) for l in found[0]["laps"])

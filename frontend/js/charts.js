@@ -8,8 +8,9 @@ import { emit, on, setCursor, setView, state } from "./state.js";
 const REFETCH_MS = 150;
 
 export class Charts {
-  constructor(container) {
+  constructor(container, { toast }) {
     this.container = container;
+    this.toast = toast;
     this.panels = [];
     this.hoverPanel = null;
     this.maxPanel = null;
@@ -24,6 +25,7 @@ export class Charts {
   build() {
     this.panels.forEach((p) => p.destroyPlot());
     this.panels = [];
+    if (this.maxPanel) document.body.style.overflow = "";    // toggleMax had stopped the page
     this.maxPanel = null;
     this.container.innerHTML = "";
     for (const id of layout.order) {

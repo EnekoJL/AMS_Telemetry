@@ -7,6 +7,7 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { GLTFLoader } from "../vendor/three/GLTFLoader.js";
 import { rampColor } from "./format.js";
+import { follow } from "./ride.js";
 import { Rider } from "./rider.js";
 import { SIMPLE_BIKE, TEAM_BIKE } from "./rider_pose.js";
 import { cssVar } from "./theme.js";
@@ -109,9 +110,11 @@ export class BikeScene {
         if (m.map) m.map.anisotropy = aniso;
       }
     });
+    const old = this.model?.[0];
     this.bike.setModel(model, contacts);
     this.model = [model, contacts];
-    if (this.ghost) this.dressGhost();
+    if (this.ghost) this.dressGhost();                      // its shapes are the ones of the model
+    old?.traverse((o) => { o.geometry?.dispose(); [o.material].flat().forEach((m) => m?.dispose()); });
   }
 
   get rider() { return this.bike.rider; }
@@ -121,14 +124,19 @@ export class BikeScene {
   /** The ghost bike: same shapes in one see-through colour. Half of the samples of every
    *  pixel are left out (alpha to coverage), so one pass is enough and nothing inside shows. */
   async addGhost() {
-    if (this.ghost) return;
+    if (!this.ghost) this.buildGhost();
+    this.ghostRider ??= this.ghost.rider.load(this.renderer, null, this.ghostPaint)
+      .catch((err) => { this.ghostRider = null; throw err; });               // the next time it is tried again
+    await this.ghostRider;
+  }
+
+  buildGhost() {
     this.ghostPaint = new THREE.MeshLambertMaterial({ color: cssVar("--ghost"), emissive: cssVar("--ghost"), emissiveIntensity: 0.35, opacity: 0.5, alphaToCoverage: true, side: THREE.DoubleSide });
     this.ghost = new Rig();
     this.ghost.yaw.visible = false;
     this.ghost.rider.group.visible = this.rider.group.visible;
     this.scene.add(this.ghost.yaw);
     this.dressGhost();
-    await this.ghost.rider.load(this.renderer, null, this.ghostPaint);
   }
 
   dressGhost() {
@@ -261,9 +269,7 @@ export class BikeScene {
       put(this.bike, s);
       this.sun.target.position.copy(this.bike.yaw.position);
       this.sun.position.copy(this.bike.yaw.position).add(new THREE.Vector3(2, 7, 2.5));
-      if (this.camHeading === null || !dt) this.camHeading = s.heading_deg;
-      const diff = ((s.heading_deg - this.camHeading + 540) % 360) - 180;
-      this.camHeading += diff * (1 - Math.exp(-dt * 5));
+      this.camHeading = follow(this.camHeading, s.heading_deg, dt);
     }
     const { az, el, dist } = this.cam;
     const a = ((this.camHeading ?? 0) + 180 - az) * RAD, flat = dist * Math.cos(el * RAD);
