@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -24,7 +24,7 @@ from AMS_Viewer.lapcompare import MAX_LAPS, lap_traces
 from AMS_Viewer.laps import M_PER_DEG_LAT, Gate, Track, auto_gate, manual_gate
 from AMS_Viewer.limits import LIMITS
 from AMS_Viewer.pulls import count_pulls
-from AMS_Viewer.shared import Shared
+from AMS_Viewer.shared import BIKE_MODEL, RIDER_MODEL, Shared
 from AMS_Viewer.stats import LEAN_MEASURED_ID, laps_report, normal_laps, session_energy
 from AMS_Viewer.store import Store, StoreError
 
@@ -280,10 +280,17 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
     def bike_model():
         """The 3D bike. The team's design: never in the (public) repository, it comes
         from the team folder and a copy stays on this PC."""
-        path = shared.bike_model()
+        path = shared.model(BIKE_MODEL)
         if path is None:
             raise StoreError(404, "Sin modelo 3D en este PC ni en la carpeta del equipo")
         return FileResponse(path, media_type="model/gltf-binary")
+
+    @app.get("/api/rider-model")
+    def rider_model():
+        """The rider with the team's suit and helmet, private like the bike. Without it
+        (204) the animation uses the plain one of vendor/rider."""
+        path = shared.model(RIDER_MODEL)
+        return FileResponse(path, media_type="model/gltf-binary") if path else Response(status_code=204)
 
     @app.get("/api/sessions/{session_id}/laps")
     def laps(session_id: str):

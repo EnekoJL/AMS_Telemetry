@@ -264,13 +264,14 @@ def test_api_config_only_from_this_pc(tmp_path, team):
     assert c.put("/api/shared", json={"dir": str(team), "author": "x"}).status_code == 403
 
 
-def test_bike_model_comes_from_the_team_folder_and_stays(pcs, team):
+@pytest.mark.parametrize("name", ["moto.glb", "piloto.glb"])
+def test_3d_models_come_from_the_team_folder_and_stay(pcs, team, name):
     ana, _ = pcs
-    assert ana.shared.bike_model() is None
+    assert ana.shared.model(name) is None
     (team / "modelo").mkdir()
-    (team / "modelo" / "moto.glb").write_bytes(b"v1")
-    assert ana.shared.bike_model().read_bytes() == b"v1"
-    (team / "modelo" / "moto.glb").write_bytes(b"new one")
-    assert ana.shared.bike_model().read_bytes() == b"new one"
-    (team / "modelo" / "moto.glb").unlink()
-    assert ana.shared.bike_model().read_bytes() == b"new one"      # Drive closed or file gone: the copy
+    (team / "modelo" / name).write_bytes(b"v1")
+    assert ana.shared.model(name).read_bytes() == b"v1"
+    (team / "modelo" / name).write_bytes(b"new one")
+    assert ana.shared.model(name).read_bytes() == b"new one"
+    (team / "modelo" / name).unlink()
+    assert ana.shared.model(name).read_bytes() == b"new one"      # Drive closed or file gone: the copy

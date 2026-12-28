@@ -1,5 +1,5 @@
 // The dummy rider of the animation: suit and helmet of vendor/rider/rider.glb
-// (made by scripts/build_rider.py) moved by the bones of rider_pose.js.
+// (made by scripts/build_rider.py), or the painted one of the team, moved by the bones of rider_pose.js.
 import * as THREE from "../vendor/three/three.module.min.js";
 import { GLTFLoader } from "../vendor/three/GLTFLoader.js";
 import { boneFrames, riderPose, TEAM_BIKE, upOf } from "./rider_pose.js";
@@ -15,14 +15,20 @@ export class Rider {
   }
 
   /** renderer: to make the soft reflections of the suit and the helmet. */
-  async load(renderer) {
-    const { scene } = await new GLTFLoader().loadAsync(URL_GLB);
+  /** `own`: address of the team's rider; the plain one when there is none. */
+  async load(renderer, own = null) {
+    const loader = new GLTFLoader();
+    const answer = own && await fetch(own).catch(() => null);
+    const scene = (answer && answer.status === 200
+      ? await answer.arrayBuffer().then((data) => loader.parseAsync(data, "")).catch(() => loader.loadAsync(URL_GLB))
+      : await loader.loadAsync(URL_GLB)).scene;
     const reflections = studio(renderer);
     scene.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
       o.frustumCulled = false;                 // its box is the one of the rest posture
       o.material.vertexColors = true;
+      if (o.material.map) o.material.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
       o.material.envMap = reflections;
       o.material.envMapIntensity = 0.55;
     });

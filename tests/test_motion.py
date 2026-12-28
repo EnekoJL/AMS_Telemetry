@@ -70,3 +70,6 @@ def test_motion_endpoint_and_model(client, make_bin, logs_root):
     (logs_root / ".compartido").mkdir(exist_ok=True)
     (logs_root / ".compartido" / "moto.glb").write_bytes(b"glTF")
     assert client.get("/api/bike-model").content == b"glTF"
+    assert client.get("/api/rider-model").status_code == 204                 # the plain rider is used
+    (logs_root / ".compartido" / "piloto.glb").write_bytes(b"glTF2")
+    assert client.get("/api/rider-model").content == b"glTF2"

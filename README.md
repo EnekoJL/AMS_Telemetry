@@ -199,6 +199,12 @@ of the charts.
   folds in if the bike leans more: it never goes through (tested on the whole mesh). Do
   not read riding technique from it. The figure, `frontend/vendor/rider/rider.glb`, is
   made by `scripts/build_rider.py`: run it again after changing `REST` or the bones.
+- **The team's rider:** `piloto.glb`, kept and shared like `moto.glb` (below) and just as private:
+  the same figure painted with the real suit and helmet. `python scripts/build_rider.py
+  --livery FOLDER logs/.compartido/piloto.glb` makes it from the suit PDF and three helmet
+  photos (`scripts/rider_livery.py`, whose numbers are measured on those files). Without it the plain rider is drawn.
+  Simplified: no photo of the helmet front (white chin bar) nor of what the visor hides,
+  logos stretch where the suit bends, gloves and boots are plain black.
 - **Not shown because it is not recorded:** suspension and steering.
 - **Circuits** (`src/AMS_Viewer/circuits/`, `circuits.py`): recognised by the GPS; anywhere
   else a flat 9 m road is drawn under the ride. The selector next to the speed shows
@@ -370,7 +376,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   `POST /api/sessions/import`, `GET /api/sessions/{id}` (catalog),
   `POST …/share`, `PUT /api/shared` (team folder), `POST /api/shared/fetch`,
   `PUT …/setup` (bike setup, validated), `GET /api/setups` (setups used),
-  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/motion` (animation), `GET /api/bike-model`, `GET /api/circuits`, `/api/circuits/{id}` and `…/sample`, `GET /api/version`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
+  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/motion` (animation), `GET /api/bike-model`, `GET /api/rider-model`, `GET /api/circuits`, `/api/circuits/{id}` and `…/sample`, `GET /api/version`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
 - **Frontend** (`frontend/`, plain ES modules, no build):
   - uPlot 1.6.30 for the charts, Leaflet 1.9.4 for the map (`vendor/LICENSES.md`);
   - `charts.js` for zoom, cursor and layout;

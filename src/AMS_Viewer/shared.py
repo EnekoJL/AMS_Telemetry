@@ -5,7 +5,7 @@
         grabaciones/<date>_<sha8>_<name>.bin   the raw recording, never changed (.csv = RaceBox)
         grabaciones/<date>_<sha8>_<name>.json  what it is (sha256, duration, who shared it)
         cambios/<sha16>_<time>_<random>.json   one file per edit: fields, author, time
-        modelo/moto.glb                        3D bike of the animation (optional, put there by hand)
+        modelo/moto.glb, modelo/piloto.glb     3D bike and rider of the animation (optional, put there by hand)
 
 Nothing is ever overwritten: two people editing at once write two files, and
 the state of a recording is the newest value of each field. So a file sync
@@ -33,7 +33,8 @@ from AMS_Viewer.store import SESSION_ID_RE, SETUP_FIELDS, Store, StoreError
 MARKER = "telemetria_ams.json"
 RECORDINGS = "grabaciones"
 CHANGES = "cambios"
-BIKE_MODEL = "modelo/moto.glb"      # 3D bike of the animation
+MODEL_DIR = "modelo"               # 3D bike and rider of the animation
+BIKE_MODEL, RIDER_MODEL = "moto.glb", "piloto.glb"
 MAX_MODEL_B = 64 << 20
 LOCAL_DIR = ".compartido"          # inside logs/: settings and outbox of this PC
 FORMAT = 1
@@ -139,18 +140,18 @@ class Shared:
         self.author = str(config.get("author") or "")
         self.db_id = str(config.get("db_id") or "")
 
-    def bike_model(self) -> Optional[Path]:
-        """3D bike on this PC, refreshed from the team folder when that one changed."""
-        local = self._local / "moto.glb"
+    def model(self, name: str) -> Optional[Path]:
+        """3D bike or rider on this PC, refreshed from the team folder when that one changed."""
+        local = self._local / name
         with self._lock:
             try:
                 if self.reachable():
-                    team = self.root / BIKE_MODEL
+                    team = self.root / MODEL_DIR / name
                     info = team.stat()
                     have = local.stat() if local.is_file() else None
                     if info.st_size <= MAX_MODEL_B and (have is None or (have.st_size, int(have.st_mtime)) != (info.st_size, int(info.st_mtime))):
                         self._local.mkdir(exist_ok=True)
-                        tmp = local.with_name("moto.glb.part")
+                        tmp = local.with_name(name + ".part")
                         shutil.copy2(team, tmp)
                         os.replace(tmp, local)
             except OSError:

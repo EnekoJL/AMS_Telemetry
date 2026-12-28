@@ -5,9 +5,17 @@ Only needed to change how it looks (the .glb is in the repo):
     python scripts/build_rider.py
 
 One-piece leather suit and race helmet, modelled with distance functions in the
-REST posture of frontend/js/rider_pose.js and skinned to its bones. It is an
-invented figure: no real person, brand or team artwork in it.
+REST posture of frontend/js/rider_pose.js and skinned to its bones. The file of the
+repo is a plain figure: no real person, brand or team artwork in it.
+
+    python scripts/build_rider.py --livery FOLDER OUT.glb
+
+paints it with the real suit and helmet (rider_livery.py; also needs pillow and
+pymupdf). That one is private like the bike: OUT must be outside the repository
+or in logs/, which git ignores.
 """
+import argparse
+import io
 import json
 import struct
 import subprocess
@@ -211,8 +219,9 @@ def build_body(frames):
     c /= (np.exp(-(dist - dist.min(axis=0)) / 0.002) * allowed).sum(axis=0)
     # shade of the folds: how soon the way out of the surface is blocked
     shade = sum(w * np.clip((h - evaluate((v + normal * h).T)[0]) / h, 0, 1) for h, w in ((0.012, 0.25), (0.03, 0.3), (0.06, 0.3), (0.11, 0.25)))
-    c = c * (1 - 0.85 * np.clip(shade * 1.25, 0, 1))
-    return names, dict(pos=v, normal=normal, color=c.T, joints=top.T, weights=weight.T, tri=tri)
+    shade = 1 - 0.85 * np.clip(shade * 1.25, 0, 1)
+    c = c * shade
+    return names, w / w.sum(axis=0), dict(shade=shade, pos=v, normal=normal, color=c.T, joints=top.T, weights=weight.T, tri=tri)
 
 
 def surface(d, lo, step):
@@ -282,7 +291,13 @@ def layer(turn, low, high, lift, color, rows=14, skirt=0.003):
     pad = lambda a: np.pad(a, 1, mode="edge")
     y, turn, up = pad(y), pad(turn), pad(up)
     up[[0, -1]] = up[:, [0, -1]] = -skirt
-    return sheet(shell_point(y, turn) + shell_normal(y, turn) * up[..., None], color)
+    return {**sheet(shell_point(y, turn) + shell_normal(y, turn) * up[..., None], color), "uv": shell_uv(y, turn)}
+
+
+def shell_uv(y, turn):
+    """Place on the unrolled helmet (rider_livery.helmet_texture), v downwards."""
+    v = 0.5 + np.arcsin(np.clip(y / 0.1272, -1, 1)) / np.pi
+    return np.stack([turn / (2 * np.pi) + 0.5, 1 - v], -1).reshape(-1, 2)
 
 
 def sheet(p, color):
@@ -299,23 +314,25 @@ def sheet(p, color):
 
 def merge(parts):
     at = np.cumsum([0] + [len(p["pos"]) for p in parts])
-    return {**{k: np.concatenate([p[k] for p in parts]) for k in ("pos", "normal", "color")}, "tri": np.concatenate([p["tri"] + a for p, a in zip(parts, at)])}
+    return {**{k: np.concatenate([p[k] for p in parts]) for k in parts[0] if k != "tri"}, "tri": np.concatenate([p["tri"] + a for p, a in zip(parts, at)])}
 
 
-def build_helmet():
+def build_helmet(painted=False):
+    own = lambda part: {**part, "uv": np.full((len(part["pos"]), 2), (0.5, 0.985))}         # keeps its own colour
+    white = (0.93, 0.93, 0.93) if painted else WHITE
     deg = np.pi / 180
     around = np.linspace(-np.pi, np.pi, 145)
     y = np.interp(np.linspace(0, 1, 70), np.linspace(0, 1, len(PROFILE)), PROFILE[:, 0])
     yy, tt = np.meshgrid(y, around, indexing="ij")
     p = shell_point(yy, tt)
-    base = sheet(p, WHITE)
+    base = {**sheet(p, white), "uv": shell_uv(yy, tt)}
     base["normal"] = np.where((yy.ravel() < 0.1262)[:, None], shell_normal(yy, tt).reshape(-1, 3), (0, 1, 0))
-    rim = sheet(np.stack([p[0] * (k, 1, k) + (0, up, 0) for k, up in ((0.55, 0.05), (0.8, 0.012), (0.93, 0.0), (1.0, 0.0))]), BLACK)      # lining at the neck
+    rim = own(sheet(np.stack([p[0] * (k, 1, k) + (0, up, 0) for k, up in ((0.55, 0.05), (0.8, 0.012), (0.93, 0.0), (1.0, 0.0))]), BLACK))      # lining at the neck
     trim = layer(around, np.full(145, -0.1215), np.full(145, -0.112), 0.0012, BLACK, 5)
 
-    eye = lambda grow, end: (lambda t: (t, 0.016 + 0.012 * np.abs(t / (end * deg)) ** 2 - (0.045 + grow) * np.maximum(1 - np.abs(t / (end * deg)) ** 5, 0.0) ** 0.4,
-                                        0.016 + 0.012 * np.abs(t / (end * deg)) ** 2 + (0.044 + grow) * np.maximum(1 - np.abs(t / (end * deg)) ** 5, 0.0) ** 0.4))(np.sin(np.linspace(-90, 90, 121) * deg) * end * deg)
-    gasket, visor = layer(*eye(0.0045, 101), 0.0012, BLACK), layer(*eye(0.0, 97), 0.0034, GLASS, 20)
+    eye = lambda grow, end: (lambda t: (t, 0.030 + 0.010 * np.abs(t / (end * deg)) ** 4 - (0.057 - 0.012 * (t / (end * deg)) ** 2 + grow) * np.maximum(1 - np.abs(t / (end * deg)) ** 5, 0.0) ** 0.4,
+                                        0.030 + 0.010 * np.abs(t / (end * deg)) ** 4 + (0.057 - 0.012 * (t / (end * deg)) ** 2 + grow) * np.maximum(1 - np.abs(t / (end * deg)) ** 5, 0.0) ** 0.4))(np.sin(np.linspace(-90, 90, 121) * deg) * end * deg)
+    gasket, visor = layer(*eye(0.004, 112), 0.0012, BLACK), layer(*eye(0.0, 109), 0.0034, GLASS, 20)
 
     def spot(turn0, y0, wide, tall, lift, color, sides=(1, -1)):
         out = []
@@ -326,28 +343,30 @@ def build_helmet():
         return out
 
     t = np.linspace(28, 172, 60) * deg
-    mid, half = np.interp(t / deg, (28, 90, 172), (-0.066, -0.047, -0.004)), 0.0075 * np.sin(np.clip((t / deg - 28) / 144, 0, 1) * np.pi) ** 0.6
+    mid, half = np.interp(t / deg, (28, 90, 172), (-0.074, -0.056, -0.050)), 0.0075 * np.sin(np.clip((t / deg - 28) / 144, 0, 1) * np.pi) ** 0.6
     stripes = [layer(*(a[::o] for a in (s * t, mid - half, mid + half)), 0.0008, ACCENT, 5, 0.001) for s, o in ((1, 1), (-1, -1))]
-    fin_t = np.linspace(180 - 62, 180 + 62, 49) * deg
+    fin_t = np.linspace(180 - 50, 180 + 50, 49) * deg
     side = np.clip((1 - np.abs(np.linspace(-1, 1, 49)) ** 3), 0, 1)
-    fin = layer(fin_t, np.full(49, 0.028) + 0.012 * (1 - side), np.full(49, 0.108), lambda k, _: 0.001 + 0.024 * side * np.interp(k, (0, 0.06, 0.12, 0.55, 1), (0.88, 1.0, 0.94, 0.42, 0)), WHITE, 22)
-    lip = layer(fin_t, np.full(49, 0.030) + 0.012 * (1 - side), np.full(49, 0.037) + 0.010 * (1 - side), lambda k, _: 0.0018 + 0.0243 * side, BLACK, 4, -0.0005)
-    dark = spot(0, -0.082, 17, 0.0075, 0.0006, BLACK, (1,)) + spot(33, 0.092, 7, 0.006, 0.0006, BLACK) + spot(38, -0.09, 7, 0.005, 0.0006, BLACK) + spot(104, 0.026, 7.5, 0.0155, 0.0042, (0.03, 0.032, 0.034))
-    return {"shell": merge([base, rim, trim, gasket, fin, lip, *stripes, *dark]), "visor": visor}
+    fin = layer(fin_t, np.full(49, -0.030) + 0.012 * (1 - side), np.full(49, 0.095), lambda k, _: 0.001 + 0.020 * side * np.interp(k, (0, 0.06, 0.12, 0.55, 1), (0.88, 1.0, 0.94, 0.42, 0)), white, 22)
+    lip = layer(fin_t, np.full(49, -0.029) + 0.012 * (1 - side), np.full(49, -0.025) + 0.010 * (1 - side), lambda k, _: 0.0018 + 0.0203 * side, BLACK, 4, -0.0005)
+    dark = spot(0, -0.082, 17, 0.0075, 0.0006, BLACK, (1,)) + spot(33, 0.102, 7, 0.004, 0.0006, BLACK) + spot(38, -0.09, 7, 0.005, 0.0006, BLACK) + spot(98, 0.040, 4.5, 0.009, 0.0042, (0.03, 0.032, 0.034))
+    if painted:                                                # the photos bring the stripes and the vents
+        stripes, dark = [], [dark[0], *dark[-2:]]
+    return {"shell": merge([base, rim, own(trim), own(gasket), fin, own(lip), *stripes, *map(own, dark)]), "visor": visor}
 
 
-def build_slider():
+def build_slider(color=SLIDER):
     """Knee slider: y away from the knee, z along the shin."""
     step, lo = 0.004, np.array([-0.06, 0.02, -0.08])
     grid = [np.arange(a, b, step) for a, b in zip(lo, (0.06, 0.11, 0.08))]
     p = np.stack([m.ravel() for m in np.meshgrid(*grid, indexing="ij")])
     d = np.maximum(ell(p, (0, 0.05, 0), (0.042, 0.04, 0.058)), p[1] - 0.083)
     v, tri, normal = surface(d.reshape([len(g) for g in grid]), lo, step)
-    return dict(pos=v, normal=normal, color=np.repeat(np.array(SLIDER)[None], len(v), 0), tri=tri)
+    return dict(pos=v, normal=normal, color=np.repeat(np.array(color)[None], len(v), 0), tri=tri)
 
 
 # ---------- GLB ----------
-def write(path, names, frames, meshes):
+def write(path, names, frames, meshes, images=None):
     blob, views, accessors = bytearray(), [], []
 
     def put(a, kind, ctype, target=None, norm=False, bounds=False):
@@ -369,6 +388,8 @@ def write(path, names, frames, meshes):
                 "NORMAL": put(np.column_stack([np.round(m["normal"] * 127), np.zeros(len(m["pos"]))]).astype("i1"), "VEC3", 5120, 34962, True),
                 "COLOR_0": put(np.round(np.clip(rgba, 0, 1) * 65535).astype("<u2"), "VEC4", 5123, 34962, True)}
         views[accessors[attr["NORMAL"]]["bufferView"]]["byteStride"] = 4
+        if images and "uv" in m:
+            attr["TEXCOORD_0"] = put(m["uv"].astype("<f4"), "VEC2", 5126, 34962)
         if "joints" in m:
             w = np.round(m["weights"] * 255).astype(int)
             w[:, 0] += 255 - w.sum(1)
@@ -376,6 +397,18 @@ def write(path, names, frames, meshes):
             attr["WEIGHTS_0"] = put(w.astype("u1"), "VEC4", 5121, 34962, True)
         out.append({"name": name, "primitives": [{"attributes": attr, "indices": put(m["tri"].astype("<u4").ravel(), "SCALAR", 5125, 34963),
                                                   "material": [k for k, _ in mats].index(name if name != "body" else "suit")}]})
+    materials = [{"name": n, "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": r}} for n, r in mats]
+    pictures = {}
+    for i, (name, image) in enumerate((images or {}).items()):
+        data = io.BytesIO()
+        image.save(data, "JPEG", quality=90, subsampling=0)
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data.getvalue())})
+        blob.extend(data.getvalue())
+        pictures.setdefault("images", []).append({"bufferView": len(views) - 1, "mimeType": "image/jpeg"})
+        pictures.setdefault("textures", []).append({"source": i})
+        materials[[k for k, _ in mats].index(name)]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": i}
     bones = list(frames)
     nodes = [{"name": n, "matrix": np.block([[np.array([frames[n][k] for k in "xyz"]), np.zeros((3, 1))], [np.array(frames[n]["p"]), 1]]).ravel().tolist()} for n in bones]
     inverse = np.array([np.linalg.inv(np.array(nodes[bones.index(n)]["matrix"]).reshape(4, 4)) for n in names]).astype("<f4").reshape(-1, 16)
@@ -387,7 +420,7 @@ def write(path, names, frames, meshes):
         nodes += [{"name": f"{bone}_{k}", "mesh": index[k]} for k in parts]
     doc = {"asset": {"version": "2.0", "generator": "scripts/build_rider.py"}, "scene": 0, "scenes": [{"nodes": list(range(len(bones) + 1))}], "nodes": nodes, "meshes": out,
            "skins": [{"joints": [bones.index(n) for n in names], "inverseBindMatrices": ibm}], "accessors": accessors, "bufferViews": views,
-           "materials": [{"name": n, "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": r}} for n, r in mats]}
+           "materials": materials, **pictures}
     while len(blob) % 4:
         blob.append(0)
     doc["buffers"] = [{"byteLength": len(blob)}]
@@ -398,8 +431,19 @@ def write(path, names, frames, meshes):
 
 
 if __name__ == "__main__":
+    ask = argparse.ArgumentParser(description="Build the rider of the animation")
+    ask.add_argument("--livery", nargs=2, metavar=("FOLDER", "OUT"), help="suit PDF and helmet photos; where to write the painted (private) model")
+    livery = ask.parse_args().livery
+    out = Path(livery[1]).resolve() if livery else OUT
+    if livery and out.is_relative_to(ROOT) and not out.is_relative_to(ROOT / "logs"):
+        ask.error("the painted model is private: write it in logs/ or outside the repository")
     r = rest()
-    names, body = build_body(r["frames"])
-    meshes = {"body": body, **build_helmet(), "slider": build_slider()}
-    write(OUT, names, r["frames"], meshes)
-    print({k: len(m["tri"]) for k, m in meshes.items()}, f"{OUT.stat().st_size / 1e6:.1f} MB")
+    names, weight, body = build_body(r["frames"])
+    images = None
+    if livery:
+        import rider_livery as paint_shop
+        images = {"suit": paint_shop.load_sheet(livery[0]), "shell": paint_shop.helmet_texture(livery[0], shell_point, shell_normal)}
+        body = paint_shop.suit_uv(body, names, r["frames"], weight)
+    meshes = {"body": body, **build_helmet(bool(livery)), "slider": build_slider(PLATE if livery else SLIDER)}
+    write(out, names, r["frames"], meshes, images)
+    print({k: len(m["tri"]) for k, m in meshes.items()}, f"{out.stat().st_size / 1e6:.1f} MB")
