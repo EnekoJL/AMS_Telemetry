@@ -205,6 +205,11 @@ of the charts.
   layout, and so does the satellite view of the map of the viewer. Heights come
   rounded to 1 m in a 5 m grid and are smoothed along the road: good for the hills, not
   for bumps or camber.
+  On a known circuit the ride is **drawn on the road**: the GPS is 1 to 4 m off, which put
+  some apexes on the grass, so the whole ride is shifted and what is still outside is eased
+  in (`keep_on_road`). Excursions over 5 m (box, run-off) stay as recorded. Only the drawing
+  changes: laps, map, speed and lean use the recorded positions. So the distance to the kerb
+  in the animation is not a measurement.
   Sources: Ortofoto 2025 ITACyL, Junta de Castilla y León; PNOA photo and MDT height model, CC-BY 4.0 [scne.es](https://www.scne.es);
   © OpenStreetMap contributors (ODbL) for the MotorLand centre line.
 - **The bike:** `modelo/moto.glb` in the team folder. The viewer keeps a copy in
@@ -401,7 +406,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
 ## Tests
 
 ```bash
-python3 -m pytest -q      # 131 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+python3 -m pytest -q      # 135 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
                           # store, team database, setups, data, pulls, decimation, laps / energy, lean angle, circuits, lap compare, API, limits,
                           # frontend served, frontend labels (tests/js, run with Node when installed)
 ```

@@ -77,6 +77,45 @@ def test_find_recognises_a_ride(cid):
     assert here["z"] == pytest.approx(circuits.load(cid)["z"], abs=0.6)
 
 
+def straight_road():
+    """300 m square loop, 10 m wide; the first side runs east along y = 0."""
+    side = np.arange(0, 300, 2.0)
+    zero, full = np.zeros(len(side)), np.full(len(side), 300.0)
+    x, y = np.r_[side, full, 300 - side, zero], np.r_[zero, side, full, 300 - side]
+    return {"x": x, "y": y, "left_m": np.full(len(x), 5.0), "right_m": np.full(len(x), 5.0), "step_m": 2.0}
+
+
+def test_a_ride_a_little_off_the_road_is_drawn_on_it():
+    x = np.arange(50, 250, 1.0)
+    y = np.where((x > 120) & (x < 160), -7.0, 0.0)                              # 2 m out for a while
+    rx, ry = circuits.keep_on_road(straight_road(), x, y, np.ones(len(x), bool))
+    assert ry.min() > -5 and ry.max() < 5
+    assert np.abs(np.diff(ry - y)).max() < 0.4                                  # eased, no jump
+    assert y.min() == -7                                                        # the recording is not touched
+
+
+def test_a_ride_inside_the_road_is_not_moved():
+    x = np.arange(50, 250, 1.0)
+    y = 4 * np.sin(x / 20)
+    rx, ry = circuits.keep_on_road(straight_road(), x, y, np.ones(len(x), bool))
+    assert np.array_equal(rx, x) and np.array_equal(ry, y)
+
+
+def test_a_real_way_off_the_road_stays():
+    x = np.arange(20, 280, 1.0)
+    y = -15 * np.exp(-((x - 150) / 15) ** 2)                                    # 10 m out: a run-off
+    rx, ry = circuits.keep_on_road(straight_road(), x, y, np.ones(len(x), bool))
+    assert ry.min() < -11
+
+
+def test_points_without_position_stay_empty():
+    x = np.arange(50, 250, 1.0)
+    y = np.full(len(x), -6.0)
+    y[80:90] = np.nan
+    rx, ry = circuits.keep_on_road(straight_road(), x, y, np.isfinite(y))
+    assert np.isnan(ry[80:90]).all() and np.nanmin(ry) > -5
+
+
 def test_find_does_not_invent_a_circuit():
     lat0, lon0, x, y = ride_at("fk1", dlat=0.5)                              # 55 km away
     assert circuits.find(lat0, lon0, x, y, np.ones(len(x), bool)) is None

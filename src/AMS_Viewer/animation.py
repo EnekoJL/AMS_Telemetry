@@ -27,5 +27,5 @@ def frames(data: SessionData, track: Track) -> Tuple[Dict[str, np.ndarray], Opti
                for k, cid in SIGNALS.items()}}
     here = circuits.find(track.lat0, track.lon0, m.x, m.y, np.isfinite(m.heading_deg)) if len(m.t) else None
     if here:
-        out.update(z=here.pop("z"), slope_pct=here.pop("slope_pct"))
+        out.update({k: here.pop(k) for k in ("x", "y", "z", "slope_pct")})        # drawn position: lean and laps keep the GPS one
     return out, here
