@@ -25,6 +25,13 @@ export const api = {
   laps: (id) => json(`${base(id)}/laps`),
   pulls: (id) => json(`${base(id)}/pulls`),
   lapCompare: (id, ref) => json(`${base(id)}/lapcompare` + (ref === null || ref === undefined ? "" : `?ref=${ref}`)),
+  setShared: (dir, author) => json("/api/shared", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir, author }),
+  }),
+  share: (id) => json(`${base(id)}/share`, { method: "POST" }),
+  fetchShared: (sha256) => json("/api/shared/fetch", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256 }),
+  }),
   setups: () => json("/api/setups"),
   setSetup: (id, body) => json(`${base(id)}/setup`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),

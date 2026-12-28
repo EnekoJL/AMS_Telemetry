@@ -117,20 +117,22 @@ class Store:
 
     # ---- bike setup (name, crown, Sevcon DCF and parameters, notes) ---------------
 
-    def set_setup(self, session_id: str, setup: Dict[str, object]) -> Dict[str, object]:
+    def set_setup(self, session_id: str, setup: Dict[str, object], author: str = "") -> Dict[str, object]:
         """Stores the user's description of the bike for this recording in
         session.json ("setup"). Empty fields are dropped; an empty setup removes
         it. The recording files are never touched."""
         clean = {k: v for k, v in setup.items() if k in SETUP_FIELDS and v not in (None, "")}
         if clean:
             clean["edited_at"] = self._now().isoformat(timespec="seconds")
+            if author:
+                clean["edited_by"] = author
         return self.update_meta(session_id, "setup", clean or None)
 
     def setups(self) -> List[Dict[str, object]]:
         """Distinct bike configurations used so far (no name / notes), newest
         session first, each with how many sessions used it."""
         seen: Dict[tuple, Dict[str, object]] = {}
-        for meta in self._sessions():
+        for meta in self.sessions():
             setup = meta.get("setup") or {}
             config = {k: setup[k] for k in CONFIG_FIELDS if k in setup}
             if not config:
@@ -152,7 +154,7 @@ class Store:
         folder = self.session_dir(session_id)
         return sorted(p.name for p in folder.iterdir() if p.is_file())
 
-    def _sessions(self) -> List[Dict[str, object]]:
+    def sessions(self) -> List[Dict[str, object]]:
         out = []
         for meta_path in self.root.glob("*/session.json"):
             if SESSION_ID_RE.match(meta_path.parent.name):
@@ -163,7 +165,7 @@ class Store:
         return sorted(out, key=lambda m: str(m.get("id")), reverse=True)
 
     def list(self) -> Dict[str, list]:
-        sessions = self._sessions()
+        sessions = self.sessions()
         known = {(m.get("source_name"), m.get("size_B")) for m in sessions}
         loose = []
         for path in sorted(self.root.glob("*.bin")):
@@ -172,23 +174,28 @@ class Store:
                 loose.append({"name": path.name, "size_B": size,
                               "mtime": datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")})
         keys = ("id", "start_utc", "date_source", "duration_s", "sim_data", "fw_version", "source_name",
-                "size_B", "lost_records", "setup", "pulls_n", "energy")
+                "size_B", "lost_records", "setup", "pulls_n", "energy", "shared")
         return {"sessions": [{k: m.get(k) for k in keys} for m in sessions], "loose": loose}
 
     # ---- create -----------------------------------------------------------------
 
-    def create(self, filename: str, stream: BinaryIO) -> Tuple[str, bool]:
-        """Stores and decodes an uploaded recording. Returns (session id, existed)."""
+    def create(self, filename: str, stream: BinaryIO,
+               origin: Optional[Dict[str, object]] = None) -> Tuple[str, bool]:
+        """Stores and decodes an uploaded recording. Returns (session id, existed).
+        origin = entry of the team database it comes from (shared.py): its sha256
+        must match, and a recording without a date of its own keeps the team's."""
         name = sanitize_filename(filename)
         work = self.root / INCOMING / uuid.uuid4().hex
         work.mkdir(parents=True)
         try:
             bin_path = work / name
             digest, size = self._copy(stream, bin_path)
+            if origin and digest != origin["sha256"]:
+                raise StoreError(503, "La grabación de Drive está incompleta: espera a que termine de sincronizar")
             existing = self._find_by_hash(digest)
             if existing:
                 return existing, True
-            return self._decode_and_place(work, bin_path, digest, size), False
+            return self._decode_and_place(work, bin_path, digest, size, origin), False
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -218,12 +225,13 @@ class Store:
         return sha.hexdigest(), size
 
     def _find_by_hash(self, digest: str) -> Optional[str]:
-        for meta in self._sessions():
+        for meta in self.sessions():
             if meta.get("sha256") == digest:
                 return str(meta["id"])
         return None
 
-    def _decode_and_place(self, work: Path, bin_path: Path, digest: str, size: int) -> str:
+    def _decode_and_place(self, work: Path, bin_path: Path, digest: str, size: int,
+                          origin: Optional[Dict[str, object]] = None) -> str:
         try:
             result = convert(bin_path, work)
         except (OSError, ValueError) as exc:
@@ -234,6 +242,8 @@ class Store:
         start, source = _date_from_gps(work / "gps.csv"), "gps"
         if start is None:
             start, source = _date_from_name(bin_path.name), "filename"
+        if start is None and origin:
+            start, source = datetime.strptime(str(origin["start_utc"]), "%Y-%m-%dT%H:%M:%SZ"), "upload"
         if start is None:
             start, source = self._now().replace(tzinfo=None), "upload"
 

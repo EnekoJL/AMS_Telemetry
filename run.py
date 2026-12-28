@@ -46,7 +46,7 @@ def main() -> None:
     print("=" * 64)
     if not args.no_browser:
         threading.Timer(1.2, open_browser, args=(url,)).start()
-    uvicorn.run(create_app(args.logs), host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(create_app(args.logs, allow_config=args.host in ("127.0.0.1", "localhost")), host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

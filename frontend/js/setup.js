@@ -92,7 +92,7 @@ export class SetupForm {
             <textarea name="notes" maxlength="500" rows="2" placeholder="pista húmeda, piloto, lo que se note…">${escapeHtml(start.notes || "")}</textarea></label>
           <datalist id="setup-crowns"><option value="72"><option value="64"><option value="58"></datalist>
           <datalist id="setup-dcfs">${dcfs.map((d) => `<option value="${escapeHtml(d)}">`).join("")}</datalist>
-          <p class="setup-note dim">Se guarda en session.json de la sesión; la grabación no se toca. Se puede corregir cuando quieras.</p>
+          <p class="setup-note dim">La grabación no se toca y se puede corregir cuando quieras.${entry.shared ? " Lo que guardes lo ve todo el equipo." : ""}${current.edited_by ? ` Último cambio: ${escapeHtml(current.edited_by)}, ${escapeHtml(new Date(current.edited_at).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }))}.` : ""}</p>
         </div>
         <footer class="setup-foot">
           <button type="button" class="ghost" data-x>Cancelar</button>

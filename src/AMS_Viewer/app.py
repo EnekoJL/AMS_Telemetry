@@ -23,6 +23,7 @@ from AMS_Viewer.lapcompare import MAX_LAPS, lap_traces
 from AMS_Viewer.laps import Gate, Track, auto_gate, manual_gate
 from AMS_Viewer.limits import LIMITS
 from AMS_Viewer import pulls as pulls_mod
+from AMS_Viewer.shared import Shared
 from AMS_Viewer.stats import laps_report, session_energy
 from AMS_Viewer.store import Store, StoreError
 
@@ -77,13 +78,24 @@ class SetupRequest(BaseModel):
     torque_cmd_Nm: Optional[float] = Field(None, ge=0, le=300)
 
 
+class SharedRequest(BaseModel):
+    """Team database: folder on this PC (empty = disconnect) and who edits here."""
+    dir: str = Field("", max_length=400)
+    author: str = Field("", max_length=40)
+
+
+class FetchRequest(BaseModel):
+    sha256: str = Field(..., pattern="^[0-9a-f]{64}$")
+
+
 class GateRequest(BaseModel):
     lat: float
     lon: float
 
 
-def create_app(logs_root: Path, max_upload_B: int = 512 << 20) -> FastAPI:
+def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: bool = True) -> FastAPI:
     store = Store(logs_root, max_upload_B)
+    shared = Shared(store)
     cache = SessionCache()
     app = FastAPI(title="AMS Telemetry Viewer")
 
@@ -101,22 +113,58 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20) -> FastAPI:
     def session_data(session_id: str) -> SessionData:
         return cache.get(session_id, store.session_dir(session_id))
 
+    def refresh_derived(session_id: str) -> Dict[str, object]:
+        """Pulls and energy of the sessions table, stored in session.json."""
+        meta, data = store.meta(session_id), session_data(session_id)
+        for key, value in (("pulls_n", len(pulls_mod.find_pulls(data))), ("energy", session_energy(data))):
+            if meta.get(key) != value:
+                meta = store.update_meta(session_id, key, value)
+        return meta
+
+    def created(session_id: str, existed: bool) -> Dict[str, object]:
+        """Answer of an upload; a new real recording also goes to the team database.
+        A problem there never loses the upload: it stays on this PC, to share later."""
+        out: Dict[str, object] = {"id": session_id, "existed": existed, "share_error": None}
+        if shared.root is not None and not existed and not store.meta(session_id).get("sim_data"):
+            refresh_derived(session_id)
+            try:
+                shared.share(session_id)
+            except StoreError as exc:
+                out["share_error"] = str(exc)
+        return out
+
     @app.get("/api/sessions")
     def list_sessions():
-        return store.list()
+        shared.sync()
+        return {**store.list(), "remote": shared.remote(), "shared": shared.status()}
+
+    @app.put("/api/shared")
+    def set_shared(req: SharedRequest):
+        if not allow_config:
+            raise StoreError(403, "Solo se puede cambiar desde el PC que ejecuta el visor")
+        return shared.configure(req.dir, req.author)
+
+    @app.post("/api/shared/fetch", status_code=201)
+    def fetch_shared(req: FetchRequest):
+        session_id, existed = shared.fetch(req.sha256)
+        return {"id": session_id, "existed": existed}
+
+    @app.post("/api/sessions/{session_id}/share")
+    def share(session_id: str):
+        refresh_derived(session_id)
+        shared.share(session_id)
+        return {"id": session_id}
 
     @app.post("/api/sessions", status_code=201)
     def upload(request: Request, file: UploadFile = File(...)):
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > max_upload_B + 64 * 1024:
             raise StoreError(413, f"Fichero demasiado grande (máx. {max_upload_B >> 20} MiB)")
-        session_id, existed = store.create(file.filename or "", file.file)
-        return {"id": session_id, "existed": existed}
+        return created(*store.create(file.filename or "", file.file))
 
     @app.post("/api/sessions/import", status_code=201)
     def import_loose(req: ImportRequest):
-        session_id, existed = store.import_loose(req.name)
-        return {"id": session_id, "existed": existed}
+        return created(*store.import_loose(req.name))
 
     @app.get("/api/setups")
     def setups():
@@ -126,18 +174,16 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20) -> FastAPI:
     def set_setup(session_id: str, req: SetupRequest):
         data = req.model_dump() if hasattr(req, "model_dump") else req.dict()
         clean = {k: (v.strip() if isinstance(v, str) else v) for k, v in data.items()}
-        return store.set_setup(session_id, clean).get("setup") or {}
+        before = store.meta(session_id)
+        after = store.set_setup(session_id, clean, shared.author)
+        shared.record_edit(before, after)
+        return after.get("setup") or {}
 
     @app.get("/api/sessions/{session_id}")
     def session_meta(session_id: str):
-        meta = store.meta(session_id)
+        shared.sync()
         data = session_data(session_id)
-        n_pulls = len(pulls_mod.find_pulls(data))
-        if meta.get("pulls_n") != n_pulls:          # shown in the sessions table
-            meta = store.update_meta(session_id, "pulls_n", n_pulls)
-        used = session_energy(data)                 # Ah / kWh in the sessions table
-        if meta.get("energy") != used:
-            meta = store.update_meta(session_id, "energy", used)
+        meta = refresh_derived(session_id)
         summary_path = store.session_dir(session_id) / "summary.txt"
         return {
             "meta": meta,
@@ -253,12 +299,14 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20) -> FastAPI:
         gate = manual_gate(track_of(session_data(session_id)), req.lat, req.lon)
         if gate is None:
             raise StoreError(400, "Esta grabación no tiene trazada GPS para poner la meta")
-        store.update_meta(session_id, "gate", gate.to_dict())
+        before = store.meta(session_id)
+        shared.record_edit(before, store.update_meta(session_id, "gate", gate.to_dict()))
         return report(session_id)
 
     @app.delete("/api/sessions/{session_id}/gate")
     def reset_gate(session_id: str):
-        store.update_meta(session_id, "gate", None)
+        before = store.meta(session_id)
+        shared.record_edit(before, store.update_meta(session_id, "gate", None))
         return report(session_id)
 
     @app.get("/api/sessions/{session_id}/files")
