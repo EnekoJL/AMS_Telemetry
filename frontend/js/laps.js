@@ -20,7 +20,7 @@ export class LapTower {
     const laps = report ? report.laps : [];
     const timed = laps.filter((l) => l.kind === "lap");
     const best = report?.summary.best_lap_s;
-    const worst = Math.max(...timed.map((l) => l.time_s), best || 0);
+    const worst = Math.max(...timed.filter((l) => !l.cut).map((l) => l.time_s), best || 0);
     const gate = report?.gate;
 
     const head = `<div class="tower-head"><h2>Vueltas</h2>${best ? `<span class="best">Mejor <b class="num">${fmtLap(best)}</b></span>` : ""}</div>`;
@@ -61,11 +61,11 @@ export class LapTower {
     }
     const span = worst - best;
     const pace = span > 0 ? Math.max(4, 100 - ((l.time_s - best) / span) * 96) : 100;
-    const cls = ["lap", l.best ? "best" : "", l.pb ? "pb" : "", selected ? "selected" : ""].join(" ");
-    return `<li class="${cls}" data-key="lap${l.n}" title="Clic: zoom a esta vuelta">
+    const cls = ["lap", l.cut ? "cut" : "", l.best ? "best" : "", l.pb ? "pb" : "", selected ? "selected" : ""].join(" ");
+    return `<li class="${cls}" data-key="lap${l.n}" title="${l.cut ? "No cuenta como vuelta: su longitud no es la de las demás" : "Clic: zoom a esta vuelta"}">
       <span class="n num">${l.n}</span><span class="time num">${fmtLap(l.time_s)}</span>
-      <span class="delta num">${fmtDelta(l.delta_s)}</span>
-      <span class="info">${info}</span><span class="pace"><i style="width:${pace}%"></i></span></li>`;
+      <span class="delta num">${l.cut ? "no cuenta" : fmtDelta(l.delta_s)}</span>
+      <span class="info">${info}</span>${l.cut ? "" : `<span class="pace"><i style="width:${pace}%"></i></span>`}</li>`;
   }
 }
 
@@ -87,6 +87,8 @@ export function renderSummary(el, { onClearLap }) {
       ${stat(fmtNum(s.distance_km, 2), "km", "Distancia")}
       ${stat(fmtDuration(s.moving_s || 0), "", "Tiempo en movimiento")}
       ${stat(fmtNum(s.speed_max_kmh, 0), "km/h", "Velocidad máxima")}
+      ${stat(`${fmtNum(s.lean_left_deg == null ? null : -s.lean_left_deg, 0)} / ${fmtNum(s.lean_right_deg, 0)}`, "°", "Inclinación máx. izq. / der.", "",
+        "Estimada con el GPS (velocidad y curva), no medida: no cuenta cómo se descuelga el piloto")}
       ${stat(fmtNum(s.rpm_max, 0), "rpm", "Régimen máximo", tcls("inverter.rpm", s.rpm_max))}
       ${stat(fmtNum(s.current_max_a, 0), "A", "Corriente máxima")}
       ${stat(`${fmtNum(s.ah_net, 2)}<small>Ah</small><span class="pct">${fmtNum(s.battery_pct, 1)} %</span>`, "",

@@ -17,14 +17,15 @@ from starlette.background import BackgroundTask
 
 from AMS_Parser.log_format import BMS_FAULT_BITS
 from AMS_Viewer import __version__, channels as ch
+from AMS_Viewer.animation import frames
 from AMS_Viewer.data import SessionCache, SessionData
 from AMS_Viewer.decimate import minmax, value_at
 from AMS_Viewer.lapcompare import MAX_LAPS, lap_traces
-from AMS_Viewer.laps import Gate, Track, auto_gate, manual_gate
+from AMS_Viewer.laps import M_PER_DEG_LAT, Gate, Track, auto_gate, manual_gate
 from AMS_Viewer.limits import LIMITS
 from AMS_Viewer.pulls import count_pulls
 from AMS_Viewer.shared import Shared
-from AMS_Viewer.stats import laps_report, session_energy
+from AMS_Viewer.stats import laps_report, normal_laps, session_energy
 from AMS_Viewer.store import Store, StoreError
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -243,16 +244,28 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
         gate = Gate.from_dict(saved) if saved else auto_gate(track)
         return laps_report(data, track, gate)
 
+    @app.get("/api/sessions/{session_id}/motion")
+    def motion(session_id: str):
+        """The whole ride on a fixed grid, for the 3D animation: metres east / north
+        of the first fix, heading, lean and the signals of its display."""
+        data = session_data(session_id)
+        track = track_of(data)
+        out = frames(data, track)
+        return {"lat0": track.lat0, "lon0": track.lon0, "k_lon": track.k, "k_lat": M_PER_DEG_LAT,
+                **{k: _clean(v, 3) for k, v in out.items()}}
+
+    @app.get("/api/bike-model")
+    def bike_model():
+        """The 3D bike. The team's design: never in the (public) repository, it comes
+        from the team folder and a copy stays on this PC."""
+        path = shared.bike_model()
+        if path is None:
+            raise StoreError(404, "Sin modelo 3D en este PC ni en la carpeta del equipo")
+        return FileResponse(path, media_type="model/gltf-binary")
+
     @app.get("/api/sessions/{session_id}/laps")
     def laps(session_id: str):
         return report(session_id)
-
-    def default_ref(timed):
-        """Fastest lap of normal length (a cut lap, e.g. through the pits, is not a reference)."""
-        km = sorted(l["distance_km"] or 0.0 for l in timed)
-        median = km[len(km) // 2]
-        normal = [l for l in timed if abs((l["distance_km"] or 0.0) - median) <= 0.1 * median] or timed
-        return min(normal, key=lambda l: l["time_s"])["n"]
 
     @app.get("/api/sessions/{session_id}/lapcompare")
     def lapcompare(session_id: str, laps_q: str = Query("", alias="laps"), ref: Optional[int] = None):
@@ -267,7 +280,7 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
             wanted = {int(x) for x in laps_q.split(",") if x.strip()}
         except ValueError:
             raise StoreError(400, "Vueltas mal escritas: usa números separados por comas")
-        ref_n = ref if ref is not None else default_ref(timed)
+        ref_n = ref if ref is not None else min(normal_laps(timed), key=lambda l: l["time_s"])["n"]
         if ref_n not in {l["n"] for l in timed}:
             raise StoreError(400, f"La vuelta {ref_n} no existe en esta sesión")
         chosen = [l for l in timed if not wanted or l["n"] in wanted or l["n"] == ref_n]

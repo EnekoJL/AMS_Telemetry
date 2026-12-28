@@ -7,7 +7,8 @@ Rules (never show something that was not measured):
 - GPS: one row per epoch, at the time it was measured (gps_time.py);
 - GPS speed and the track only where fix_valid = 1;
 - a channel with no finite value is "not available" (hidden in the UI);
-- computed channels (power, |U|, modulation index, ...) come from derived.py.
+- computed channels (power, |U|, modulation index, ...) come from derived.py,
+  the lean angle from motion.py.
 
 The arrays are cached in <session>/.cache/arrays.npz; loaded sessions stay
 in a small LRU. After loading nothing is mutated, so reads need no lock.
@@ -23,10 +24,11 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from AMS_Viewer import channels as ch
-from AMS_Viewer import derived, gps_time
+from AMS_Viewer import derived, gps_time, motion
+from AMS_Viewer.laps import Track
 
 CACHE_NAME = ".cache/arrays.npz"
-CACHE_VERSION = 6   # bump when the channel rules change (old caches are rebuilt)
+CACHE_VERSION = 7   # bump when the channel rules change (old caches are rebuilt)
 CHUNK_ROWS = 100_000
 TRACK_ID = "_track"
 
@@ -157,6 +159,9 @@ def build_from_csvs(session_dir: Path) -> SessionData:
         if table == "inverter":
             for column, (dt, dv) in derived.inverter_channels(cols, t).items():
                 channels[f"{table}.{column}"] = _channel(table, column, dt, dv)
+    ride = motion.compute(Track(*track))
+    if len(ride.t):
+        channels["gps.lean_deg"] = _channel("gps", "lean_deg", ride.t, ride.lean_deg)
     return SessionData(channels, *track, duration_s=duration)
 
 

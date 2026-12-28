@@ -262,3 +262,15 @@ def test_api_upload_survives_a_closed_drive_and_sim_stays_here(tmp_path, team, m
 def test_api_config_only_from_this_pc(tmp_path, team):
     c = TestClient(create_app(tmp_path / "a", allow_config=False))
     assert c.put("/api/shared", json={"dir": str(team), "author": "x"}).status_code == 403
+
+
+def test_bike_model_comes_from_the_team_folder_and_stays(pcs, team):
+    ana, _ = pcs
+    assert ana.shared.bike_model() is None
+    (team / "modelo").mkdir()
+    (team / "modelo" / "moto.glb").write_bytes(b"v1")
+    assert ana.shared.bike_model().read_bytes() == b"v1"
+    (team / "modelo" / "moto.glb").write_bytes(b"new one")
+    assert ana.shared.bike_model().read_bytes() == b"new one"
+    (team / "modelo" / "moto.glb").unlink()
+    assert ana.shared.bike_model().read_bytes() == b"new one"      # Drive closed or file gone: the copy

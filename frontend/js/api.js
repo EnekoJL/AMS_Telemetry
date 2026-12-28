@@ -23,6 +23,7 @@ export const api = {
   series: (id, ids, t0, t1, n, signal) =>
     json(`${base(id)}/series?` + new URLSearchParams({ ch: ids.join(","), t0, t1, n }), { signal }),
   at: (id, t, signal) => json(`${base(id)}/at?t=${t}`, { signal }),
+  motion: (id) => json(`${base(id)}/motion`),
   laps: (id) => json(`${base(id)}/laps`),
   lapCompare: (id, ref) => json(`${base(id)}/lapcompare` + (ref === null || ref === undefined ? "" : `?ref=${ref}`)),
   setShared: (dir, author) => json("/api/shared", {

@@ -10,6 +10,7 @@ uPlot is updated.
 |---|---|---|---|
 | `uPlot.iife.min.js`, `uPlot.min.css` | uPlot, https://github.com/leeoniya/uPlot | 1.6.30 | MIT, (c) Leon Sorokin |
 | `leaflet.js`, `leaflet.css`, `images/` | Leaflet, https://leafletjs.com | 1.9.4 | BSD-2-Clause, (c) 2010-2023 Vladimir Agafonkin, (c) 2010-2011 CloudMade |
+| `three/` | three.js (core, GLTFLoader, BufferGeometryUtils; only the import paths changed), https://threejs.org | 0.170.0 | MIT, (c) 2010-2024 three.js authors (`three/LICENSE`) |
 | `fonts/ibm-plex-sans-latin-wdth-normal.woff2` | IBM Plex Sans (variable) | fontsource 5 | SIL OFL 1.1, (c) 2019 IBM Corp. (`fonts/OFL.txt`) |
 
 Satellite layer (optional, needs internet): Esri World Imagery,

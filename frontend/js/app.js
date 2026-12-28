@@ -1,4 +1,5 @@
 // AMS Telemetry Viewer: wiring (session load, laps, buttons, keyboard, drag & drop).
+import { Animation } from "./anim.js";
 import { api } from "./api.js";
 import { Charts } from "./charts.js";
 import { escapeHtml, fmtBytes, fmtDuration, setLimits } from "./format.js";
@@ -20,6 +21,7 @@ const map = new TrackMap($("map"), { onPick: (t) => charts.showCursor(t) });
 const tower = new LapTower($("tower"), { onSelect: selectLap, onPickGate: pickGate, onAutoGate: autoGate, onCompare: () => toggleLaps(true) });
 const setupForm = new SetupForm({ toast, onSaved: (id, setup) => setupSaved(id, setup) });
 const sessions = new Sessions({ onOpen: (id) => openSession(id), onEdit: (id, opts) => setupForm.open(id, opts), toast });
+const anim = new Animation($("anim"), { onTime: (t) => charts.showCursor(t), onClose: () => toggleAnim(false), toast });
 const lapView = new LapView($("lap-view"), { toast });
 
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -64,6 +66,8 @@ async function openSession(id) {
   requestAnimationFrame(() => map.invalidate());
   requestCursorValues(Math.min(1, meta.duration_s));
   lapView.reset();
+  anim.reset();
+  if (anim.open) anim.show();
 }
 
 function renderHeader(meta) {
@@ -115,6 +119,7 @@ function selectLap(lap) {
     setView(0, state.duration);
   }
   charts.redraw();
+  if (anim.open) anim.setLap();
 }
 
 function applyLaps(report, message) {
@@ -125,10 +130,12 @@ function applyLaps(report, message) {
   tower.render();
   renderSummary($("summary"), { onClearLap: () => selectLap(null) });
   charts.redraw();
+  if (anim.open) anim.setLap();
   if (message) toast(message);
 }
 
 function pickGate() {
+  toggleAnim(false);
   if (!layout.mapVisible) toggleMap();
   map.startPick(async (lat, lon) => {
     try {
@@ -189,7 +196,9 @@ function applyVisibility() {
   }
   $("deck").hidden = !has;
   $("deck").classList.toggle("collapsed", !layout.deckVisible);
-  $("deck").classList.toggle("no-map", !layout.mapVisible);
+  $("deck").classList.toggle("no-map", !layout.mapVisible && !anim.open);
+  $("map-wrap").hidden = anim.open;
+  $("btn-anim").setAttribute("aria-pressed", anim.open);
   $("cursorbar").hidden = !has;
   $("btn-add-chart").hidden = !has;
   $("cursorbar").classList.toggle("hidden", !layout.hudVisible);
@@ -203,13 +212,31 @@ function applyVisibility() {
 function toggleLaps(force) {
   if (!state.sessionId) return;
   const open = force ?? !lapView.open;
+  if (open) anim.pause();
   if (open) lapView.show(); else lapView.hide();
   applyVisibility();
   if (!open) requestAnimationFrame(() => charts.build());
 }
 
+/** The 3D bike takes the place of the map (button, A or Esc). */
+function toggleAnim(force) {
+  if (!state.sessionId) return;
+  const open = force ?? !anim.open;
+  if (open === anim.open) return;
+  if (open) {
+    if (lapView.open) toggleLaps(false);
+    layout.deckVisible = true;
+    anim.show();
+  } else {
+    anim.toggleFull(false);
+    anim.hide();
+  }
+  applyVisibility();
+}
+
 function toggle(key) { layout[key] = !layout[key]; saveLayout(); applyVisibility(); }
 function toggleMap() {
+  if (anim.open) { layout.mapVisible = true; saveLayout(); toggleAnim(false); return; }
   if (!layout.deckVisible) layout.deckVisible = true;
   toggle("mapVisible");
 }
@@ -281,6 +308,7 @@ $("btn-deck").addEventListener("click", () => toggle("deckVisible"));
 $("btn-map").addEventListener("click", toggleMap);
 $("btn-hud").addEventListener("click", () => toggle("hudVisible"));
 $("btn-laps").addEventListener("click", () => toggleLaps());
+$("btn-anim").addEventListener("click", (e) => { toggleAnim(); e.currentTarget.blur(); });     // space = play, not this button
 $("btn-reset").addEventListener("click", () => (state.selectedLap ? selectLap(null) : charts.resetZoom()));
 $("btn-theme").addEventListener("click", toggleTheme);
 on("theme", () => {
@@ -349,12 +377,15 @@ document.addEventListener("keydown", (e) => {
   if (k === "Escape") {
     if (map.picking) map.stopPick();
     else if ($("map-wrap").classList.contains("full")) toggleMapFull(false);
+    else if (anim.open && $("anim").classList.contains("full")) anim.toggleFull(false);
     else if (setupForm.isOpen) setupForm.close();
     else if (!$("help").hidden) $("help").hidden = true;
     else if (!$("drawer").hidden) sessions.close();
     else if (!$("panels-menu").hidden || !$("files-menu").hidden || !$("picker").hidden) closePopovers();
     else if (lapView.open) { if (!lapView.restore()) toggleLaps(false); }
-    else if (!charts.restore() && state.selectedLap) selectLap(null);
+    else if (charts.restore()) return;
+    else if (anim.open) toggleAnim(false);
+    else if (state.selectedLap) selectLap(null);
     return;
   }
   if (k === "?") { $("help").hidden = !$("help").hidden; return; }
@@ -363,7 +394,9 @@ document.addEventListener("keydown", (e) => {
   const key = k.toLowerCase();
   if (key === "v") { toggleLaps(); return; }
   if (lapView.open) { if (key === "f") lapView.maxUnderMouse(); return; }
-  if (key === "m") toggleMap();
+  if (key === "a") toggleAnim();
+  else if (k === " " && anim.open && !e.target.closest("button")) { anim.toggle(); e.preventDefault(); }
+  else if (key === "m") toggleMap();
   else if (key === "r") toggle("deckVisible");
   else if (key === "h") toggle("hudVisible");
   else if (k === "0") (state.selectedLap ? selectLap(null) : charts.resetZoom());
@@ -428,6 +461,7 @@ function toast(message, error = false) {
     const lap = lapN && state.laps?.laps.find((l) => l.kind === "lap" && String(l.n) === lapN);
     if (lap) selectLap(lap);
     if (params.get("v") === "laps") toggleLaps(true); // #s=<id>&v=laps opens Comparar vueltas
+    if (params.get("v") === "anim") toggleAnim(true);      // #s=<id>&v=anim opens the animation
     if (params.get("v") === "sessions") sessions.open();   // #s=<id>&v=sessions opens the sessions page
     return;
   }

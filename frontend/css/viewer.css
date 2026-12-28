@@ -190,6 +190,38 @@ kbd { font: 500 11.5px var(--font); border: 1px solid var(--line); border-radius
 .leaflet-bar a { background: var(--raised); color: var(--ink); border-color: var(--line); }
 .leaflet-bar a:hover { background: var(--raised-2); }
 
+/* ---- animation (anim.js): takes the place of the map ---- */
+.anim { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--deck); }
+.anim.full { position: fixed; inset: 0; z-index: 3000; border: 0; border-radius: 0; }
+.an-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.an-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.an-stage canvas:active { cursor: grabbing; }
+.an-map, .an-hud, .an-note { position: absolute; z-index: 2; background: color-mix(in srgb, var(--deck) 86%, transparent); border: 1px solid var(--line); border-radius: 6px; }
+.an-map { top: 8px; left: 8px; line-height: 0; pointer-events: none; }
+.an-map path { fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linejoin: round; }
+.an-map circle { fill: var(--brand); stroke: var(--deck); stroke-width: 2; }
+.an-hud { left: 8px; bottom: 8px; display: flex; align-items: center; gap: 16px; padding: 8px 14px; pointer-events: none; }
+.an-speed { text-align: right; min-width: 66px; }
+.an-speed b { display: block; font-size: 34px; line-height: 1; font-weight: 650; }
+.an-speed span, .an-lean small, .an-gas span { font-size: 11.5px; color: var(--ink-2); }
+.an-lean { display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: center; pointer-events: auto; }
+.an-lean svg { grid-row: 1 / 4; width: 84px; }
+.an-lean path { fill: none; stroke: var(--line); stroke-width: 5; stroke-linecap: round; }
+.an-lean line { stroke: var(--brand); stroke-width: 5; stroke-linecap: round; }
+.an-lean b { font-size: 22px; line-height: 1.1; min-width: 86px; }
+.an-side { font-size: 12px; min-height: 15px; line-height: 15px; }
+.an-engine { display: grid; gap: 6px; font-size: 12.5px; }
+.an-engine > .num { display: flex; justify-content: space-between; }
+.an-gas { display: flex; align-items: center; gap: 8px; }
+.an-gas em { width: 90px; height: 7px; border-radius: 4px; background: var(--raised-2); overflow: hidden; }
+.an-gas i { display: block; height: 100%; width: 0; background: var(--brand); }
+.an-gas b { min-width: 44px; text-align: right; font-weight: 500; }
+.an-note { right: 8px; top: 46px; padding: 4px 9px; font-size: 12px; color: var(--ink-2); }
+.an-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--line); }
+.an-bar input { flex: 1; min-width: 60px; accent-color: var(--brand); }
+.an-play { width: 34px; }
+.an-lap { font-size: 12.5px; min-width: 126px; text-align: right; }
+
 /* ---- lap tower ---- */
 .tower { display: flex; flex-direction: column; min-height: 0; background: var(--deck); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .tower-head { display: flex; align-items: baseline; justify-content: space-between; padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
@@ -212,6 +244,7 @@ kbd { font: 500 11.5px var(--font); border: 1px solid var(--line); border-radius
 .lap.best .time, .lap.best .n { color: var(--lap-best); }
 .lap.best .pace i { background: var(--lap-best); }
 .lap.pb:not(.best) .time { color: var(--lap-pb); }
+.lap.cut .time { color: var(--ink-2); font-weight: 500; }
 .lap.partial .time { font-size: 14px; color: var(--ink-2); font-weight: 500; }
 .lap.partial .n { font-size: 11.5px; }
 .tower-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
@@ -345,7 +378,7 @@ kbd { font: 500 11.5px var(--font); border: 1px solid var(--line); border-radius
 
 @media (max-width: 1000px) {
   .deck, .deck.no-map { grid-template-columns: 1fr; height: auto; }
-  .deck .map-wrap { height: 340px; }
+  .deck .map-wrap, .deck .anim:not(.full) { height: 340px; }
   .tower { max-height: 320px; }
   .session .meta { display: none; }
 }

@@ -14,6 +14,9 @@
 export const PANELS = [
   { id: "speed", title: "Velocidad", unit: "km/h", domain: "power",
     series: [{ ch: "gps.speed_kmh", slot: 3 }] },
+  // Estimated from the GPS (motion.py): + = right, - = left.
+  { id: "lean", title: "Inclinación estimada (izquierda − / derecha +)", unit: "°", domain: "gps",
+    series: [{ ch: "gps.lean_deg", slot: 7 }] },
   { id: "rpm", title: "RPM", unit: "rpm", domain: "power",
     series: [{ ch: "inverter.rpm", slot: 1 }] },
   { id: "throttle", title: "Acelerador", unit: "%", domain: "power", height: 110,

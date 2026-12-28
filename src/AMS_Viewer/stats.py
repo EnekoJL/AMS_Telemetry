@@ -17,6 +17,7 @@ from AMS_Viewer.data import Channel, SessionData
 from AMS_Viewer.laps import MAX_FIX_GAP_S, Track, crossings, lap_windows
 
 MOVING_KMH = 5.0
+CUT_LAP_SHARE = 0.1       # a lap this much shorter / longer than the median is not a normal lap
 PACK_CAPACITY_AH = 75.0   # capacity test of 2026-12-10 (logs/..._gekko): 75 Ah at 25 A to 2.64 V
 CURRENT_ID = "inverter.inverter_battery_current_A"
 POWER_ID = "inverter.power_kW"
@@ -123,6 +124,8 @@ def window_stats(data: SessionData, track: Track, t0: float, t1: float) -> Dict[
         "moving_s": _r(moving_s, 1),
         "speed_max_kmh": _r(vmax, 1),
         "speed_avg_kmh": _r(km / (moving_s / 3600.0), 1) if moving_s > 0 else None,
+        "lean_right_deg": _r(_extreme(ch("gps.lean_deg"), t0, t1, "max")[0], 0),
+        "lean_left_deg": _r(_extreme(ch("gps.lean_deg"), t0, t1, "min")[0], 0),
         "rpm_max": _r(_extreme(ch("inverter.rpm"), t0, t1, "max")[0], 0),
         "ah_out": _r(e["ah_out"], 3),
         "ah_regen": _r(e["ah_regen"], 3),
@@ -149,6 +152,16 @@ def window_stats(data: SessionData, track: Track, t0: float, t1: float) -> Dict[
     }
 
 
+def normal_laps(timed: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    """Timed laps of normal length: within CUT_LAP_SHARE of the median distance.
+    A cut lap (through the pits, a short-cut) is no best lap and no reference."""
+    km = sorted(lap["distance_km"] or 0.0 for lap in timed)
+    if not km:
+        return []
+    median = km[len(km) // 2]
+    return [lap for lap in timed if abs((lap["distance_km"] or 0.0) - median) <= CUT_LAP_SHARE * median] or timed
+
+
 def laps_report(data: SessionData, track: Track, gate) -> Dict[str, object]:
     """Gate, every lap window with its stats (best = purple, pb = green) and the session summary."""
     cross = crossings(track, gate) if gate is not None else []
@@ -158,10 +171,15 @@ def laps_report(data: SessionData, track: Track, gate) -> Dict[str, object]:
         lap["time_s"] = lap["duration_s"] if w["kind"] == "lap" else None
         laps.append(lap)
     timed = [lap for lap in laps if lap["kind"] == "lap"]
-    best = min((lap["time_s"] for lap in timed), default=None)
-    best_n = next((lap["n"] for lap in timed if lap["time_s"] == best), None)   # first one on a tie
+    normal = normal_laps(timed)
+    best = min((lap["time_s"] for lap in normal), default=None)
+    best_n = next((lap["n"] for lap in normal if lap["time_s"] == best), None)   # first one on a tie
     running_best = math.inf
     for lap in timed:
+        lap["cut"] = lap not in normal
+        if lap["cut"]:
+            lap.update(delta_s=None, best=False, pb=False)
+            continue
         lap["delta_s"] = _r(lap["time_s"] - best, 3)
         lap["best"] = lap["n"] == best_n
         lap["pb"] = lap["time_s"] < running_best     # improved on every earlier lap

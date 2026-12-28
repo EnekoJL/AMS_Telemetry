@@ -50,6 +50,7 @@ CATALOG: Dict[str, ChannelDef] = {
     # GPS
     "gps.speed_kmh": ChannelDef("Velocidad GPS", "km/h", POWER),
     "gps.course_deg": ChannelDef("Rumbo", "°", GPS),
+    "gps.lean_deg": ChannelDef("Inclinación estimada (GPS)", "°", GPS),      # motion.py, + = right
     "gps.fix_valid": ChannelDef("Fix GPS", "", GPS),
     "gps.latitude": ChannelDef("Latitud", "°", GPS),
     "gps.longitude": ChannelDef("Longitud", "°", GPS),

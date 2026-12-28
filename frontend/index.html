@@ -29,6 +29,7 @@
         <button id="btn-hud" aria-pressed="true" title="Valores en el cursor (H)">Valores</button>
       </div>
       <button id="btn-laps" class="ghost" aria-pressed="false" title="Vueltas superpuestas contra los metros desde la meta (V)">Comparar vueltas</button>
+      <button id="btn-anim" class="ghost" aria-pressed="false" title="La moto en 3D sobre el circuito, con su inclinación (A)">Animación</button>
       <button id="btn-panels" class="ghost" title="Elegir y ordenar gráficas">Gráficas</button>
       <button id="btn-reset" class="ghost" title="Ver toda la sesión (0 o doble clic)">Ver todo</button>
       <button id="btn-files" class="ghost" title="Descargar CSV, .bin o zip">Descargas</button>
@@ -68,6 +69,7 @@
         <div id="speed-legend" class="speed-legend" hidden></div>
         <div id="no-track" class="empty-note" hidden>Esta grabación no tiene posición GPS válida</div>
       </div>
+      <div id="anim" class="anim" hidden></div>
       <aside id="tower" class="tower"></aside>
     </section>
     <div id="cursorbar" class="cursorbar" hidden></div>
@@ -135,6 +137,7 @@
         <tr><td><kbd>Esc</kbd></td><td>volver o cerrar</td></tr>
         <tr><td><kbd>R</kbd> <kbd>M</kbd> <kbd>H</kbd></td><td>resumen, mapa, valores</td></tr>
         <tr><td><kbd>V</kbd></td><td>comparar vueltas superpuestas (Esc para volver)</td></tr>
+        <tr><td><kbd>A</kbd></td><td>animación 3D; <kbd>espacio</kbd> reproduce o para, arrastrar gira la cámara, la rueda acerca</td></tr>
         <tr><td><kbd>T</kbd></td><td>modo tele: todo más grande, 150 / 175 / 200 % / normal</td></tr>
         <tr><td>Clic en la trazada</td><td>lleva el cursor a ese punto</td></tr>
         <tr><td><kbd>＋</kbd> en una gráfica</td><td>añadir cualquier dato grabado a esa gráfica</td></tr>

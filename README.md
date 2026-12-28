@@ -134,12 +134,14 @@ on disk. Do not rename or delete files in there by hand. Joining with a session 
 team already has: the team's values win, yours fill the gaps, and your previous ones
 stay in `session.json` (`before_sharing`).
 
+`modelo/moto.glb` (optional) is the 3D bike of the animation; see *Animation*.
+
 From WSL the Drive letter is not mounted by default: use the Windows launcher.
 
 ## Summary and laps (top of the page)
 
 - **Summary** (left), for the whole session or for the selected lap: km,
-  time moving, top speed, max rpm, max current, pack voltage at the start and
+  time moving, top speed, max estimated lean to each side, max rpm, max current, pack voltage at the start and
   at the end, Wh/km, max temperatures (motor, heatsink, pack NTC) and max cell
   imbalance.
   - Limits colour the values amber or red.
@@ -152,7 +154,9 @@ From WSL the Drive letter is not mounted by default: use the Windows launcher.
   and top speed.
   - **Purple** is the best lap and **green** a lap that beat every earlier
     one. The bar under each lap shows its relative pace.
-  - The out lap and the in lap are listed but not ranked.
+  - The out lap and the in lap are listed but not ranked. Neither is a **cut
+    lap** (*no cuenta*): its distance is more than 10 % away from the median
+    lap (through the pits, a short-cut). *Comparar vueltas* uses the same rule.
   - **Click a lap** to zoom every chart to it. The map highlights it and the
     summary switches to it; *Ver sesión*, `0` or `Esc` go back. The link
     `#s=<session>&lap=N` opens a session on that lap.
@@ -166,6 +170,29 @@ From WSL the Drive letter is not mounted by default: use the Windows launcher.
     crossings less than 15 s apart count as one.
   - When the real circuit finish coordinates are known they can become the
     default.
+
+## Animation
+
+**Animación** (top bar, key `A`; link `#s=<session>&v=anim`) puts the bike in 3D
+in the place of the map, riding the selected lap (which repeats) or the whole
+session. The charts and the values strip follow it; paused, it follows the cursor
+of the charts.
+
+- `space` plays / pauses, ×0.25 to ×4. Four cameras; drag turns them, the wheel zooms.
+- **Lean angle** (`motion.py`, channel `gps.lean_deg`, + = right): *lean = atan(v ×
+  yaw rate / g)* on a 1 s fit of the GPS path. It is an **estimate**, not a
+  measurement: it is the lean of bike and rider together, so it does not know how far
+  the rider hangs off or how wide the tyre is, and quick flicks come out smoothed. The
+  same formula with the GPS course instead of the positions gives the same within
+  about 1° (median; 4° for 95 % of the points; 9 sessions of 2026-12-12). A real
+  figure needs an IMU.
+- **Not shown because it is not recorded:** suspension, steering, rider and height of
+  the track. The road is drawn 9 m wide, whatever the real one is.
+- **The bike:** `modelo/moto.glb` in the team folder. The viewer keeps a copy in
+  `logs/.compartido/moto.glb`; without it a simple bike is drawn. It is the team's
+  design with its sponsors, so **never commit it: this repository is public**. Format: glTF, metres,
+  nose to −x, y up, nodes `wheel_front` and `wheel_rear` with their origin on the axle.
+- `js/bike3d.js` and three.js are only loaded when the animation opens.
 
 ## Using it
 
@@ -296,6 +323,8 @@ dashboard limits (Testing_FK1), pinned in the same test.
   | `data.py` | CSV → numpy arrays per channel, plus the cache |
   | `channels.py` | labels, units, domains |
   | `derived.py` | computed channels (power, Is, \|U\|, U máx, modulation index, Lq) |
+  | `motion.py` | smoothed path, heading and lean angle from the GPS |
+  | `animation.py` | what the 3D animation draws, 20 times a second |
   | `pulls.py` | counts the full-throttle pulls (Pasadas column) |
   | `lapcompare.py` | laps on a grid every 5 m from the line, scaled to the reference lap (Comparar vueltas) |
   | `decimate.py` | min/max per bucket, so peaks are never lost |
@@ -306,12 +335,13 @@ dashboard limits (Testing_FK1), pinned in the same test.
   `POST /api/sessions/import`, `GET /api/sessions/{id}` (catalog),
   `POST …/share`, `PUT /api/shared` (team folder), `POST /api/shared/fetch`,
   `PUT …/setup` (bike setup, validated), `GET /api/setups` (setups used),
-  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
+  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/motion` (animation), `GET /api/bike-model`, `GET /api/version`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
 - **Frontend** (`frontend/`, plain ES modules, no build):
   - uPlot 1.6.30 for the charts, Leaflet 1.9.4 for the map (`vendor/LICENSES.md`);
   - `charts.js` for zoom, cursor and layout;
   - `chart_panel.js` for one panel;
   - `lap_view.js` for Comparar vueltas, `lap_map.js` for its mini map;
+  - `anim.js` for the animation panel, `ride.js` for its playback, `bike3d.js` for the 3D scene (three.js 0.170);
   - `tv_boot.js` for the modo tele scale;
   - `sessions.js` for the sessions page, `team_db.js` for its team database strip, `setup.js` for the bike setup form and labels;
   - `map.js`, `hud.js`, `app.js`.
@@ -351,8 +381,8 @@ dashboard limits (Testing_FK1), pinned in the same test.
 ## Tests
 
 ```bash
-python3 -m pytest -q      # 110 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
-                          # store, team database, setups, data, pulls, decimation, laps / energy, lap compare, API, limits,
+python3 -m pytest -q      # 118 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+                          # store, team database, setups, data, pulls, decimation, laps / energy, lean angle, lap compare, API, limits,
                           # frontend served, frontend labels (tests/js, run with Node when installed)
 ```
 
