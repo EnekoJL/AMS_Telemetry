@@ -5,12 +5,12 @@
 // Bike axes, metres: x to the tail, y up from the ground, z to the rider's left.
 
 /** Where the body touches the bike; sides are mirrored in z. */
-export const TEAM_BIKE = { seat: [0.52, 0.815, 0], hand: [-0.105, 0.85, 0.265], peg: [0.545, 0.40, 0.225] };
+export const TEAM_BIKE = { seat: [0.51, 0.85, 0], hand: [-0.105, 0.85, 0.265], peg: [0.545, 0.40, 0.225] };
 export const SIMPLE_BIKE = { seat: [0.2, 1.0, 0], hand: [-0.42, 0.97, 0.25], peg: [0.3, 0.42, 0.2] };
 
 export const BONES = { thigh: 0.42, shin: 0.41, upperArm: 0.29, foreArm: 0.27, spine: 0.45 };
 export const KNEE_CLEAR = 0.093, ELBOW_CLEAR = 0.07;     // joint to the outside of the slider / elbow, m
-const HIP_HALF = 0.095, SHOULDER_HALF = 0.175;
+const HIP_HALF = 0.1, SHOULDER_HALF = 0.175;
 const FULL_LEAN = 38;                 // from here the rider hangs off all the way
 const LEAD_S = 0.3;                   // moves this much before the bike leans
 const HANG_S = 0.35, TUCK_S = 0.3;    // and takes this long (sigma)
@@ -57,23 +57,23 @@ export function bend(a, b, la, lb, pole, floor) {
 export function riderPose({ hang = 0, tuck = 0, lean = 0, ground = {} }, bike = TEAM_BIKE) {
   const h = clamp(hang, -1, 1), off = Math.abs(h), k = clamp(tuck, 0, 1) * (1 - off);
   const toRight = -h, up = upOf(lean);                               // toRight: z of the inside of the corner
-  const pelvis = add(bike.seat, [0.085 * k - 0.03 * off, 0.03 * k - 0.03 * off, 0.16 * toRight]);
-  const rise = ((40 - 24 * k) * (1 - off) + 27 * off) * RAD;         // of the back over the horizontal
+  const pelvis = add(bike.seat, [0.055 * k - 0.02 * off, 0.005 * k - 0.005 * off, 0.13 * toRight]);
+  const rise = ((38 - 24 * k) * (1 - off) + 24 * off) * RAD;         // of the back over the horizontal
   const spine = unit([-Math.cos(rise), Math.sin(rise), 0.22 * toRight]);
   const chest = add(pelvis, spine, BONES.spine);
   const across = unit([0.32 * toRight, 0.2 * h, 1]);                  // the inside shoulder goes lower and further back
   const belly = add(add(pelvis, spine, BONES.spine * 0.48), unit(cross(spine, across)), 0.045 + 0.02 * k);   // arched back
-  const neck = unit([-0.68 - 0.27 * k + 0.38 * off, 0.74 - 0.46 * k - 0.3 * off, 0.3 * toRight]);
-  const out = { pelvis, belly, chest, spine, across, head: add(chest, neck, 0.215 - 0.02 * k), look: { yaw: h * 26, roll: -h * 22, pitch: 8 * (1 - off) }, sides: {} };
+  const neck = unit([-0.68 - 0.12 * k + 0.25 * off, 0.74 - 0.12 * k - 0.3 * off, 0.3 * toRight]);
+  const out = { pelvis, belly, chest, spine, across, head: add(chest, neck, 0.22 - 0.02 * k + 0.04 * off), look: { yaw: h * 26, roll: -h * 22, pitch: 8 * (1 - off) }, sides: {} };
   for (const [name, s] of [["left", 1], ["right", -1]]) {
     const inside = Math.max(-s * h, 0), outside = Math.max(s * h, 0), floor = (key, gap) => ({ up, min: gap + (ground[name]?.[key] ?? 0) });
-    const hip = add(pelvis, [0, -0.02, s * HIP_HALF]);
+    const hip = add(add(pelvis, [0, -0.015, 0]), unit([0, 0.32 * h, 1]), s * HIP_HALF);        // hanging off, the outside hip is higher
     const shoulder = add(chest, across, s * SHOULDER_HALF);
     const ball = [bike.peg[0], bike.peg[1], s * bike.peg[2]];
     const ankle = add(ball, [0.12, 0.085 + 0.02 * inside, s * (0.02 - 0.03 * inside)]);
     const hand = [bike.hand[0], bike.hand[1], s * bike.hand[2]];
-    const knee = bend(hip, ankle, BONES.thigh, BONES.shin, [-1, 0.25 - 0.6 * inside, s * (0.3 - 0.08 * k + 0.75 * inside - 0.1 * outside)], floor("knee", KNEE_CLEAR));
-    const elbow = bend(shoulder, hand, BONES.upperArm, BONES.foreArm, [0.35, -0.8, s * (0.75 - 0.4 * k + 0.35 * inside)], floor("elbow", ELBOW_CLEAR));
+    const knee = bend(hip, ankle, BONES.thigh, BONES.shin, [-1, 0.25 - 0.6 * inside + 0.65 * outside, s * (0.3 - 0.08 * k + 0.75 * inside - 0.1 * outside)], floor("knee", KNEE_CLEAR));
+    const elbow = bend(shoulder, hand, BONES.upperArm, BONES.foreArm, [0.35, -0.8 + 0.8 * outside, s * (0.75 - 0.4 * k + 0.35 * inside + 0.6 * outside)], floor("elbow", ELBOW_CLEAR));
     out.sides[name] = { hip, knee: knee.joint, ankle: knee.end, toe: add(ball, [-0.06, 0.005, 0]), shoulder, elbow: elbow.joint, hand: elbow.end, touch: knee.touch };
   }
   return out;

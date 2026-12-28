@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { bend, boneFrames, BONES, ELBOW_CLEAR, KNEE_CLEAR, riderMoves, riderPose, SIMPLE_BIKE, TEAM_BIKE, upOf } from "../../frontend/js/rider_pose.js";
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const RIDER = new URL("../../frontend/vendor/rider/rider.glb", import.meta.url);
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} != ${b}`);
 
 const each = (step, fn) => {
@@ -39,10 +40,22 @@ test("knees and elbows never go under the asphalt or the kerb, and move without 
 });
 
 test("no part of the suit, the sliders or the helmet goes under the asphalt", () => {
-  const rider = readRider(new URL("../../frontend/vendor/rider/rider.glb", import.meta.url));
+  const rider = readRider(RIDER);
   for (const [hang, lean] of [[1, 30], [1, 38], [1, 44], [1, 50], [0.5, 40], [-1, -44], [0, 25], [-0.6, 20]]) {
     const low = lowest(rider, boneFrames(riderPose({ hang, lean }), TEAM_BIKE, upOf(lean)), upOf(lean));
     assert.ok(low.height > -0.004, `hang ${hang} lean ${lean}: ${low.mesh} ${(low.height * 1000).toFixed(0)} mm`);
+  }
+});
+
+test("the model is seen from outside: its faces are not inside out", () => {
+  for (const { name, pos, normal, tri } of readRider(RIDER).meshes) {
+    let good = 0;
+    for (let i = 0; i < tri.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => Array.from(pos.subarray(3 * tri[i + k], 3 * tri[i + k] + 3)));
+      const u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k]), n = [0, 1, 2].map((k) => normal[4 * tri[i] + k]);
+      good += (u[1] * w[2] - u[2] * w[1]) * n[0] + (u[2] * w[0] - u[0] * w[2]) * n[1] + (u[0] * w[1] - u[1] * w[0]) * n[2] >= 0;
+    }
+    assert.ok(good > 0.97 * tri.length / 3, name);
   }
 });
 
@@ -70,7 +83,8 @@ function readRider(url) {
   const data = (k, Type, n) => { const a = doc.accessors[k], v = doc.bufferViews[a.bufferView]; return new Type(bin.buffer.slice(bin.byteOffset + v.byteOffset, bin.byteOffset + v.byteOffset + a.count * n * Type.BYTES_PER_ELEMENT)); };
   const meshes = doc.nodes.filter((n) => n.mesh !== undefined).map((n) => {
     const at = doc.meshes[n.mesh].primitives[0].attributes, own = doc.nodes.indexOf(n);
-    return { name: n.name, bone: doc.nodes.find((o) => o.children?.includes(own))?.name, pos: data(at.POSITION, Float32Array, 3),
+    return { name: n.name, bone: doc.nodes.find((o) => o.children?.includes(own))?.name, pos: data(at.POSITION, Float32Array, 3), normal: data(at.NORMAL, Int8Array, 4),
+             tri: data(doc.meshes[n.mesh].primitives[0].indices, Uint32Array, 1),
              joints: at.JOINTS_0 && data(at.JOINTS_0, Uint8Array, 4), weights: at.JOINTS_0 && data(at.WEIGHTS_0, Uint8Array, 4) };
   });
   return { doc, bones: doc.skins[0].joints.map((k) => doc.nodes[k].name), meshes };

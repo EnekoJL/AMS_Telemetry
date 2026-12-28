@@ -61,7 +61,7 @@ export class Animation {
         return;
       }
       this.setRider(localStorage.getItem(RIDER_KEY) !== "0");
-      this.scene.rider.load().then(() => this.paint(0)).catch(() => {});
+      this.scene.rider.load(this.scene.renderer).then(() => this.paint(0)).catch(() => {});
       this.scene.loadModel("/api/bike-model").then(() => this.paint(0))
         .catch(() => { this.$(".an-note").hidden = false; });
     }

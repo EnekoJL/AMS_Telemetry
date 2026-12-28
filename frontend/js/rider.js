@@ -14,13 +14,17 @@ export class Rider {
     this.bones = null;
   }
 
-  async load() {
+  /** renderer: to make the soft reflections of the suit and the helmet. */
+  async load(renderer) {
     const { scene } = await new GLTFLoader().loadAsync(URL_GLB);
+    const reflections = studio(renderer);
     scene.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
       o.frustumCulled = false;                 // its box is the one of the rest posture
       o.material.vertexColors = true;
+      o.material.envMap = reflections;
+      o.material.envMapIntensity = 0.55;
     });
     this.bones = Object.fromEntries(Object.keys(boneFrames(riderPose({}))).map((n) => [n, scene.getObjectByName(n)]));
     this.group.add(scene);
@@ -48,4 +52,25 @@ export class Rider {
       bone.quaternion.setFromRotationMatrix(m.makeBasis(v[0].set(...f.x), v[1].set(...f.y), v[2].set(...f.z)));
     }
   }
+}
+
+/** Something to reflect: a dim room with a bright ceiling and two light panels. */
+function studio(renderer) {
+  const room = new THREE.Scene(), box = new THREE.BoxGeometry(1, 1, 1);
+  const wall = (color, power, size, at, side = THREE.FrontSide) => {
+    const o = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side }));
+    o.scale.set(...size);
+    o.position.set(...at);
+    room.add(o);
+  };
+  wall("#5b6468", 0.5, [20, 12, 20], [0, 4, 0], THREE.BackSide);
+  wall("#2a2e30", 0.4, [20, 0.2, 20], [0, -1.8, 0]);
+  wall("#ffffff", 5, [9, 0.2, 5], [0, 9.6, 0]);
+  wall("#ffffff", 3, [0.2, 3, 8], [-9.6, 4, 2]);
+  wall("#ffffff", 2.5, [8, 3, 0.2], [2, 4, 9.6]);
+  const maker = new THREE.PMREMGenerator(renderer), map = maker.fromScene(room, 0.03).texture;
+  maker.dispose();
+  room.traverse((o) => o.material?.dispose());
+  box.dispose();
+  return map;
 }
