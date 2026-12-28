@@ -24,7 +24,8 @@ def test_file_is_complete_and_says_where_its_data_come_from(cid):
     n = len(c["x"])
     assert all(len(c[k]) == n for k in ("y", "z", "left_m", "right_m", "kerb_left", "kerb_right"))
     assert set(c["kerb_left"]) | set(c["kerb_right"]) <= {0, 1, 2}
-    assert min(c["left_m"] + c["right_m"]) > 4 and max(c["left_m"] + c["right_m"]) < 10
+    width = np.array(c["left_m"]) + c["right_m"]
+    assert 9 < width.min() and width.max() < 19 and min(c["left_m"] + c["right_m"]) > 3
     assert closed_length(c) == pytest.approx(c["length_m"], rel=0.01)
     assert len(c["terrain"]["z_dm"]) % c["terrain"]["nx"] == 0
     assert c["source"] and c["edges"] and c["kerbs"] and c["heights"]

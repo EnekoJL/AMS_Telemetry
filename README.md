@@ -197,17 +197,16 @@ of the charts.
 
   | | FK1 (layout since September 2024) | MotorLand Aragón (FIM) |
   |---|---|---|
-  | Road | **estimated:** centre from Sentinel-2 images of 2026 (10 m pixels, 14 averaged) and our GPS, 12 m wide (published average) | edges measured on the aerial photo; 5079 m against the official 5077.65 m |
-  | Kerbs | **estimated**, inside and at the exit of the corners | detected on the photo |
-  | Heights | terrain model older than the works, 1.8 m in all | terrain model, 50 m between lowest and highest |
+  | Road | edges measured on the 2025 aerial photo of the Junta de Castilla y León; 10 to 15 m wide | edges measured on the IGN aerial photo; 5079 m against the official 5077.65 m |
+  | Kerbs | detected on the photo (white and black) | detected on the photo |
+  | Heights | terrain model older than the works, about 2 m in all | terrain model, 50 m between lowest and highest |
 
-  The aerial photos of FK1 found on 2026-12-28 (IGN July 2023, Esri May 2024) are older
-  than the works: when a newer one is published, redo its file from it. Heights come
+  FK1: the layers of IGN (July 2023), Esri (May 2024) and Bing (2022) still show the old
+  layout, and so does the satellite view of the map of the viewer. Heights come
   rounded to 1 m in a 5 m grid and are smoothed along the road: good for the hills, not
   for bumps or camber.
-  Sources: PNOA photo and MDT height model, CC-BY 4.0 [scne.es](https://www.scne.es);
-  © OpenStreetMap contributors (ODbL) for the MotorLand centre line; Copernicus
-  Sentinel-2 data 2026.
+  Sources: Ortofoto 2025 ITACyL, Junta de Castilla y León; PNOA photo and MDT height model, CC-BY 4.0 [scne.es](https://www.scne.es);
+  © OpenStreetMap contributors (ODbL) for the MotorLand centre line.
 - **The bike:** `modelo/moto.glb` in the team folder. The viewer keeps a copy in
   `logs/.compartido/moto.glb`; without it a simple bike is drawn. It is the team's
   design with its sponsors, so **never commit it: this repository is public**. Format: glTF, metres,
