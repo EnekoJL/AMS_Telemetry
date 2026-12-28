@@ -198,7 +198,9 @@ of the charts.
   with its line on the road in the same colour.
   It can be the best lap, any lap of the session, or one of **another session** of this PC at the
   same place. It is drawn where it was at the **same time** since the line. The gap (+ = slower than the
-  ghost) and its figures, in its colour next to yours, are the ones at the **same place** of the track.
+  ghost) is always the one at the same place of the track. Its figures, in its colour next to yours, are the
+  ones at the **same place** (*Mismo punto*: how each one rides it) or at the **same time** of the lap
+  (*Mismo instante*: what the blue bike is doing): buttons on its card or key `G`, kept on the PC.
   - Every session has its own finish line, so the laps of the others are timed at the line of the open
     one (`ghosts.py`): their times can differ from those of their own lap tower.
   - On a known circuit the same place is found by the metres along the road (`road_m`). Metres

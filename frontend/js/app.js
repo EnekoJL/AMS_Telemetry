@@ -411,6 +411,7 @@ document.addEventListener("keydown", (e) => {
   if (lapView.open) { if (key === "f") lapView.maxUnderMouse(); return; }
   if (key === "a") toggleAnim();
   else if (k === " " && anim.open && !e.target.closest("button")) { anim.toggle(); e.preventDefault(); }
+  else if (key === "g" && anim.open) anim.toggleCompare();
   else if (key === "m") toggleMap();
   else if (key === "r") toggle("deckVisible");
   else if (key === "h") toggle("hudVisible");

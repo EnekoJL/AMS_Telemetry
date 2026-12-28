@@ -170,4 +170,26 @@ api.circuit = async () => ({ x: [0], y: [0] });
   assert.deepEqual([full.blurred, cam.blurred], [1, 1]);
   a.hide();
 }
+{ // figures of the ghost: at the same place, or the ones of the bike that is drawn
+  const [a] = open();
+  // lap 2 goes at twice the pace of lap 1 over the same road; speed = the place itself
+  const pos = (t) => (t < 40 ? (t - 20) * 50 : t < 50 ? (t - 40) * 100 : 0);
+  api.motion = async () => ride("A", { dist_m: list((i) => (i / 10 < 40 ? (i / 10 - 20) * 50 : 1000 + (i / 10 - 40) * 100)), speed_kmh: list((i) => pos(i / 10)) });
+  state.laps = { gate: laps().gate, laps: [{ kind: "lap", n: 1, t0: 20, t1: 40, time_s: 20 }, { kind: "lap", n: 2, t0: 40, t1: 50, time_s: 10, best: true }] };
+  await a.show();
+  a.pause();
+  await a.setGhost("|2");
+  a.seek(24);                                                      // 200 m; at that time the ghost is at 400 m
+  const speed = a.$(".an-speed s"), means = a.$(".an-means");
+  assert.deepEqual([a.compare, speed.textContent], ["here", "200"]);
+  const said = means.textContent, gap = a.$(".an-ghost").querySelector(".an-gap b").textContent;
+  a.$(".an-ghost .seg").listeners.click({ target: { dataset: { compare: "now" }, blur() {} } });
+  assert.equal(speed.textContent, "400");
+  assert.notEqual(means.textContent, said);
+  assert.equal(a.$(".an-ghost").querySelector(".an-gap b").textContent, gap);      // the time gap is always the one of the place
+  assert.equal(localStorage.getItem("ams.anim.compare"), "now");
+  a.toggleCompare();
+  assert.equal(speed.textContent, "200");
+  a.hide();
+}
 console.log("ok");

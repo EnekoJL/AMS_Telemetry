@@ -21,7 +21,9 @@ const MIN_FRAME_MS = 12;       // 60 to 80 pictures a second are enough: a 144 H
 const MAP = { width: 170, maxHeight: 130, pad: 10 };
 const GAUGE = 60;               // degrees at the ends of the lean gauge
 const DIAL_RPM = 7000;          // end of the rev counter; its red part starts at the red limit
-const MORE_KEY = "ams.anim.more", GHOST_KEY = "ams.anim.ghost";
+const MORE_KEY = "ams.anim.more", GHOST_KEY = "ams.anim.ghost", COMPARE_KEY = "ams.anim.compare";
+// The figures of the ghost: where they are taken from (keys of ghostAt) and what the card says of them
+const COMPARE = { here: ["Mismo punto", "lo que hacía al pasar por donde estás tú"], now: ["Mismo instante", "lo que hace ahora la moto azul"] };
 // Rows of the display: [signal, label, unit, decimals, full bar, channel (its limits), blue when negative]
 const ENGINE = [["throttle_pct", "Puño", "%", 0, 100], ["torque_Nm", "Par", "Nm", 0, 100, null, true], ["power_kW", "Potencia", "kW", 1, 40, null, true]];   // peaks of the motor guide
 const TEMPS = [["motor_C", "Motor", "°", 0, 120, "inverter.motor_temp_C"], ["inverter_C", "Inversor", "°", 0, 90, "inverter.heatsink_temp_C"],
@@ -46,6 +48,7 @@ export class Animation {
     this.ride = null;
     this.ghost = null;          // {ride, lap, label, own} riding along
     this.others = [];           // laps of other sessions that can (api.ghosts)
+    this.compare = COMPARE[localStorage.getItem(COMPARE_KEY)] ? localStorage.getItem(COMPARE_KEY) : "here";
     this.sample = null;         // circuit shown with a made-up lap instead of the session
     this.circuits = new Map();
     this.t = 0;
@@ -242,7 +245,7 @@ export class Animation {
     this.$(".an-needle").setAttribute("transform", `rotate(${Math.min(Math.max(lean ?? 0, -GAUGE), GAUGE)} 50 52)`);
     this.$(".an-revs").style.strokeDashoffset = 100 - 100 * Math.min(Math.max((s.rpm ?? 0) / DIAL_RPM, 0), 1);
     this.$(".an-rpm").textContent = `${num(s.rpm ?? null)} rpm`;
-    for (const row of ROWS) this.row(row, s[row[0]] ?? null, g ? g.here[row[0]] ?? null : null);
+    for (const row of ROWS) this.row(row, s[row[0]] ?? null, g ? g[this.compare][row[0]] ?? null : null);
     const slope = s.slope_pct ?? null;
     this.$(".an-slope").textContent = slope === null ? "" : `${Math.abs(slope) < 0.5 ? "→" : slope > 0 ? "↗" : "↘"} ${Math.abs(slope).toFixed(1)} %`;
     this.$(".an-clock").textContent = lap ? fmtLap(this.t - lap.t0) : fmtTime(this.t, 1);
@@ -253,7 +256,7 @@ export class Animation {
     this.dot(".an-other", g?.now ?? null);
   }
 
-  /** A row of the display: value, bar, and the ghost at this same place (mark on the bar and figure). */
+  /** A row of the display: value, bar, and the ghost (mark on the bar and figure). */
   row([key, , unit, digits, full, channel, regen], v, other) {
     const el = this.cells[key];
     const share = (x) => `${Math.min(Math.abs(x) / full, 1) * 100}%`;
@@ -292,17 +295,17 @@ export class Animation {
     this.el.classList.toggle("ghosted", Boolean(g));
     const box = this.$(".an-ghost");
     box.hidden = !this.ghost;
-    this.$(".an-speed s").textContent = g ? num(g.here.speed_kmh) : "";
-    const lean = g ? g.here.lean_deg : null;
+    this.$(".an-speed s").textContent = g ? num(g[this.compare].speed_kmh) : "";
+    const lean = g ? g[this.compare].lean_deg : null;
     this.$(".an-needle2").setAttribute("transform", `rotate(${Math.min(Math.max(lean ?? 0, -GAUGE), GAUGE)} 50 52)`);
     if (!this.ghost) return;
-    box.querySelector("span").textContent = this.ghost.label;
+    box.querySelector(".an-ghost-name span").textContent = this.ghost.label;
     const late = g && Math.abs(g.delta_s) >= 0.005 ? g.delta_s > 0 : null;
     box.dataset.state = late === null ? "" : late ? "loses" : "gains";
-    box.querySelector("b").textContent = g ? `${signed(g.delta_s, 2)} s` : "—";
+    box.querySelector(".an-gap b").textContent = g ? `${signed(g.delta_s, 2)} s` : "—";
     const lap = lapAt(this.t);
-    box.querySelector("small").textContent = !g ? (this.ghost.own && lap?.n === this.ghost.lap.n && lap.kind === "lap" ? "es esta misma vuelta" : "solo en vueltas completas")
-      : g.ahead_m === null ? "ya ha cruzado la meta" : Math.abs(g.ahead_m) < 1 ? "a la par" : `${Math.abs(g.ahead_m).toFixed(0)} m ${g.ahead_m > 0 ? "por delante" : "por detrás"}`;
+    box.querySelector(".an-gap small").textContent = !g ? (this.ghost.own && lap?.n === this.ghost.lap.n && lap.kind === "lap" ? "es esta misma vuelta" : "solo en vueltas completas")
+      : g.ahead_m === null ? "ya ha cruzado la meta" : Math.abs(g.ahead_m) < 1 ? "a la par" : `va ${Math.abs(g.ahead_m).toFixed(0)} m ${g.ahead_m > 0 ? "por delante" : "por detrás"}`;
   }
 
   /** Laps of other sessions at this place: read in the background, the first time takes some seconds. */
@@ -321,7 +324,7 @@ export class Animation {
     const laps = this.sample ? [] : (state.laps?.laps ?? []).filter((l) => l.kind === "lap" && !l.cut);
     const option = (value, text) => `<option value="${escapeHtml(value)}">${escapeHtml(text)}</option>`;
     const group = (name, list) => (list.length ? `<optgroup label="${escapeHtml(name)}">${list.join("")}</optgroup>` : "");
-    el.innerHTML = option("", "Sin fantasma")
+    el.innerHTML = option("", "Ninguno")
       + group("Esta sesión", [...(laps.length > 1 ? [option("best", "Mejor vuelta")] : []), ...laps.map((l) => option(`|${l.n}`, `Vuelta ${l.n} · ${fmtLap(l.time_s)}`))])
       + this.others.map((s) => group(s.name, s.laps.map((l) => option(`${s.id}|${l.n}`, `Vuelta ${l.n} · ${fmtLap(l.time_s)}${l.best ? " · mejor" : ""}`)))).join("");
     el.disabled = this.sample !== null || !el.querySelector("optgroup");
@@ -407,6 +410,17 @@ export class Animation {
     this.$(".an-more").setAttribute("aria-pressed", on);
   }
 
+  /** Figures of the ghost at the same place of the track ("here") or at the same time of the lap ("now"). */
+  setCompare(mode) {
+    this.compare = mode;
+    localStorage.setItem(COMPARE_KEY, mode);
+    for (const k of Object.keys(COMPARE)) this.$(`[data-compare="${k}"]`).setAttribute("aria-pressed", k === mode);
+    this.$(".an-means").textContent = COMPARE[mode][1];
+    this.paint(0);
+  }
+
+  toggleCompare() { if (this.ghost) this.setCompare(this.compare === "here" ? "now" : "here"); }
+
   toggleFull(force) {
     const full = force ?? !this.el.classList.contains("full");
     this.el.classList.toggle("full", full);
@@ -418,15 +432,20 @@ export class Animation {
   build() {
     this.el.innerHTML = `
       <div class="an-stage"><canvas></canvas>
-        <div class="an-map"></div>
+        <div class="an-left"><div class="an-map"></div>
+          <div class="an-ghost" hidden>
+            <div class="an-ghost-name"><i></i><span></span></div>
+            <div class="an-gap" title="Tiempo que le pierdes (+) o le ganas (−) en este punto de la pista"><b class="num"></b><small class="num"></small></div>
+            <div class="seg">${Object.entries(COMPARE).map(([k, [name]]) => `<button class="small" data-compare="${k}">${name}</button>`).join("")}</div>
+            <p><em>Cifras azules:</em> <span class="an-means"></span></p>
+          </div></div>
         <div class="map-tools"><div class="seg an-cams"></div>
           <button class="small an-rider" title="Muñeco orientativo: su postura sale de la inclinación, la velocidad y la frenada, no está grabada">Piloto</button>
           <button class="small an-more" title="Iq, Id, corriente del motor, modulación y celda más baja">Más datos</button>
           <button class="small an-full" title="Pantalla completa (Esc para volver)">⤢</button>
           <button class="small an-close" title="Volver al mapa (A)">Ver mapa</button></div>
         <div class="an-top"><span class="an-clock-lap"></span><b class="num an-clock">—</b><span class="an-slope num" title="Pendiente de la pista (modelo de alturas del IGN)"></span></div>
-        <div class="an-ghost" hidden title="Diferencia de tiempo en este mismo punto de la pista (+ = más lento que el fantasma). La moto se dibuja donde iba el fantasma en este mismo momento de su vuelta."><i></i><span></span><b class="num"></b><small class="num"></small></div>
-        <div class="an-side-panel" title="Con fantasma, la segunda cifra y la marca de la barra son su valor en este mismo punto de la pista">${rows(TEMPS)}<hr class="an-extra">
+        <div class="an-side-panel">${rows(TEMPS)}<hr class="an-extra">
           <div class="an-extra">${rows(PHASES)}</div><hr>${rows(PACK)}</div>
         <div class="an-hud">
           <div class="an-lean">
@@ -443,13 +462,19 @@ export class Animation {
       <div class="an-bar"><button class="small an-play">▶</button>
         <input class="an-pos" type="range" step="0.02" aria-label="Instante">
         <span class="an-lap num"></span>
-        <select class="an-pick" aria-label="Fantasma" title="Otra vuelta en la misma animación"></select>
+        <label class="an-choice" title="Otra vuelta en la misma animación, en azul">Fantasma <select class="an-pick"></select></label>
         <select class="an-circuit" aria-label="Circuito" title="Ver otro circuito con una vuelta de muestra"><option value="">Esta sesión</option></select>
         <select class="an-rate" aria-label="Velocidad de reproducción">${RATES.map((r) => `<option value="${r}" ${r === 1 ? "selected" : ""}>×${String(r).replace(".", ",")}</option>`).join("")}</select></div>`;
     this.cells = Object.fromEntries(ROWS.map(([key]) => {
       const root = this.$(`.an-${key}`);
       return [key, { root, fill: root.querySelector("i"), mark: root.querySelector("u"), value: root.querySelector("b"), other: root.querySelector("s") }];
     }));
+    this.setCompare(this.compare);
+    this.$(".an-ghost .seg").addEventListener("click", (e) => {
+      if (!e.target.dataset.compare) return;
+      e.target.blur();
+      this.setCompare(e.target.dataset.compare);
+    });
     this.setMore(localStorage.getItem(MORE_KEY) !== "0");
     const red = limitFor("inverter.rpm")?.red_hi ?? DIAL_RPM;
     this.$(".an-dial .red").style.strokeDasharray = `0 ${(red / DIAL_RPM) * 100} 100`;
