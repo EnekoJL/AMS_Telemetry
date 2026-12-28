@@ -36,7 +36,7 @@ the Windows Python (3.10+, `python` or `py` on PATH):
 `.venv/`). Or by hand:
 
 ```bash
-cd AMS_GitHub/tools/AMS_Telemetry
+cd AMS_GitHub/tools/analysis/AMS_Telemetry
 python3 run.py            # opens http://localhost:8000 (the Windows browser from WSL)
 ```
 
@@ -44,7 +44,7 @@ python3 run.py            # opens http://localhost:8000 (the Windows browser fro
 |---|---|
 | `--port 8000` | another port |
 | `--host 127.0.0.1` | default: only this PC can open it. Use `0.0.0.0` to open it from another device (anyone on the network could upload) |
-| `--logs DIR` | sessions folder (default `tools/AMS_Telemetry/logs`) |
+| `--logs DIR` | sessions folder (default `tools/analysis/AMS_Telemetry/logs`) |
 | `--no-browser` | don't open the browser |
 
 Needs Python ≥ 3.10 with `fastapi`, `uvicorn`, `python-multipart` and `numpy`.

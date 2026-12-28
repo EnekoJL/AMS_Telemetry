@@ -11,7 +11,7 @@ No dependencies beyond Python 3.10+. pytest only for the tests.
 ## Use
 
 ```bash
-cd AMS_GitHub/tools/AMS_Telemetry
+cd AMS_GitHub/tools/analysis/AMS_Telemetry
 python3 parse_log.py -i /path/to/20260101_100000.bin            # CSVs in /path/to/20260101_100000/
 python3 parse_log.py -i /path/to/20260101_100000.bin -o out/    # or in out/
 ```
@@ -54,7 +54,7 @@ and fails if a size, a source ID or a constant no longer matches: change the
 firmware and this decoder together.
 
 ```bash
-python3 -m pytest -q      # from tools/AMS_Telemetry (parser and viewer tests)
+python3 -m pytest -q      # from tools/analysis/AMS_Telemetry (parser and viewer tests)
 ```
 
 ## Files

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from AMS_Parser import log_format as fmt
 
-REPO = Path(__file__).resolve().parents[4]   # AMS_GitHub
+REPO = next(p for p in Path(__file__).resolve().parents if (p / "Core/Inc/AMS_BmsConfig.h").is_file())   # AMS_GitHub
 LOG_FORMAT_H = (REPO / "Core/Inc/Algorithms/AMS_log_format.h").read_text(encoding="utf-8")
 BMS_CONFIG_H = (REPO / "Core/Inc/AMS_BmsConfig.h").read_text(encoding="utf-8")
 

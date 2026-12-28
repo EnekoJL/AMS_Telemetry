@@ -9,7 +9,7 @@ import pytest
 
 from AMS_Viewer.limits import LIMITS, limit_for
 
-ROOT = Path(__file__).resolve().parents[3]          # AMS_GitHub
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "Core/Inc/AMS_BmsConfig.h").is_file())   # AMS_GitHub
 BMS = ROOT / "Core/Inc/AMS_BmsConfig.h"
 SAFETY = ROOT / "Core/Inc/Algorithms/AMS_bms_safety_algorithms.h"
 
