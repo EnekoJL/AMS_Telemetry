@@ -101,6 +101,42 @@ in the header):
 - shown in the header, the sessions table and the Contra rpm view (each pull
   is named by its session).
 
+## Team database (shared folder in Google Drive)
+
+Everybody runs the viewer on their own PC, but the recordings, names, bike
+setups, notes and finish lines are shared through **one folder of the team
+Drive**. There is no server and no password: whoever can edit that folder is in.
+
+**Set up, once per PC:**
+
+1. Install [Google Drive for desktop](https://www.google.com/drive/download/) and sign in.
+2. If the team folder is under *Shared with me*, right click → *Organise* → *Add
+   shortcut* → *My Drive*, so that it shows in the file explorer.
+3. In the viewer: *Sesiones* → *Base de datos del equipo* → **Conectar**: your name
+   (stored with every change) and the path of the folder. The first person gives an
+   **empty** folder and it becomes the database; the rest give the same folder.
+4. **Compartir N sesiones de este PC** sends what you already had.
+
+From then on:
+
+- a new `.bin` is shared when it is uploaded (simulated ones are not);
+- recordings of the others show as **en Drive**, with their setup and notes; a click
+  downloads and decodes them, so nobody stores what they do not open;
+- a saved setup, note or finish line reaches the others when Drive syncs, the next
+  time they open *Sesiones* or a session;
+- without internet everything works as before; the changes wait on the PC and are
+  sent later.
+
+**In the folder** (`src/AMS_Viewer/shared.py`): `grabaciones/` has the raw `.bin`
+plus a small `.json` for each; `cambios/` has one file per edit with author and time.
+Nothing is overwritten: the newest value of each field wins, so two people editing at
+once do not lose anything unless they change the same field, and the old value stays
+on disk. Do not rename or delete files in there by hand. Joining with a session the
+team already has: the team's values win, yours fill the gaps, and your previous ones
+stay in `session.json` (`before_sharing`).
+
+From WSL the Drive letter is not mounted by default: use the Windows launcher.
+
 ## Summary and laps (top of the page)
 
 - **Summary** (left), for the whole session or for the selected lap: km,
@@ -273,6 +309,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   | File | Job |
   |---|---|
   | `store.py` | session folders, file names, dedup, import |
+  | `shared.py` | team database in a shared folder: recordings, one file per edit, outbox |
   | `data.py` | CSV → numpy arrays per channel, plus the cache |
   | `channels.py` | labels, units, domains |
   | `derived.py` | computed channels (power, Is, \|U\|, U máx, modulation index, Lq) |
@@ -284,6 +321,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
 
 - **API:** `GET /api/sessions`, `POST /api/sessions` (upload),
   `POST /api/sessions/import`, `GET /api/sessions/{id}` (catalog),
+  `POST …/share`, `PUT /api/shared` (team folder), `POST /api/shared/fetch`,
   `PUT …/setup` (bike setup, validated), `GET /api/setups` (setups used),
   `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/pulls`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
 - **Frontend** (`frontend/`, plain ES modules, no build):
@@ -292,7 +330,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   - `chart_panel.js` for one panel;
   - `rpm_view.js` for the Contra rpm view, `lap_view.js` for Comparar vueltas;
   - `tv_boot.js` for the modo tele scale;
-  - `sessions.js` for the sessions page, `setup.js` for the bike setup form and labels;
+  - `sessions.js` for the sessions page, `team_db.js` for its team database strip, `setup.js` for the bike setup form and labels;
   - `map.js`, `hud.js`, `app.js`.
 - **Look:**
   - slate blue-grey background;
@@ -324,8 +362,8 @@ dashboard limits (Testing_FK1), pinned in the same test.
 ## Tests
 
 ```bash
-python3 -m pytest -q      # 92 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
-                          # store, setups, data, pulls, decimation, laps / energy, lap compare, API, limits,
+python3 -m pytest -q      # 108 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+                          # store, team database, setups, data, pulls, decimation, laps / energy, lap compare, API, limits,
                           # frontend served, frontend labels (tests/js, run with Node when installed)
 ```
 

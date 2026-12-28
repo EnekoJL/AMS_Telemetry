@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { escapeHtml, fmtBytes, fmtDuration, fmtNum } from "./format.js";
 import { dateLabel } from "./setup.js";
 import { state } from "./state.js";
+import { TeamDb } from "./team_db.js";
 
 const DAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 const NOT_OPENED = `<span class="dim" title="Se calcula al abrir la sesión">—</span>`;
@@ -21,6 +22,7 @@ export class Sessions {
     this.loose = document.getElementById("loose-list");
     this.bar = document.getElementById("upload-bar");
     this.all = [];
+    this.team = new TeamDb({ toast, refresh: () => this.refresh() });
     this.filters = { q: document.getElementById("sess-q"), day: document.getElementById("sess-day"),
       crown: document.getElementById("sess-crown"), ls: document.getElementById("sess-ls") };
     Object.values(this.filters).forEach((f) => f.addEventListener("input", () => this.renderTable()));
@@ -44,7 +46,9 @@ export class Sessions {
   async refresh() {
     let data;
     try { data = await api.sessions(); } catch (err) { this.toast(err.message, true); return; }
-    this.all = data.sessions;
+    this.shared = data.shared;
+    this.all = data.sessions.concat(data.remote).sort((a, b) => (a.id < b.id ? 1 : -1));
+    this.team.render(data);
     this.fillFilters();
     this.renderTable();
 
@@ -102,8 +106,10 @@ export class Sessions {
       }
       const st = s.setup || {};
       const tags = (s.sim_data ? `<span class="tag tag-sim">SIM</span>` : "") +
-        (s.lost_records ? `<span class="tag tag-lost">${s.lost_records} perdidos</span>` : "");
-      out.push(`<tr class="sess${s.id === state.sessionId ? " current" : ""}" data-id="${escapeHtml(s.id)}">
+        (s.lost_records ? `<span class="tag tag-lost">${s.lost_records} perdidos</span>` : "") +
+        (s.remote ? `<span class="tag tag-team" title="Está en Drive; al abrirla se descarga a este PC">en Drive</span>` : "") +
+        (!s.remote && this.shared.connected && s.shared !== this.shared.db_id ? `<span class="tag tag-local" title="El equipo todavía no la ve">solo aquí</span>` : "");
+      out.push(`<tr class="sess${!s.remote && s.id === state.sessionId ? " current" : ""}" data-id="${escapeHtml(s.id)}"${s.remote ? ` data-sha="${escapeHtml(s.sha256)}"` : ""}>
         <td class="name">${st.name ? escapeHtml(st.name) : `<span class="dim">sin nombre</span>`} ${tags}</td>
         <td class="num">${escapeHtml(dateLabel(s.id).slice(6))}</td>
         <td class="num">${st.crown ?? ""}</td>
@@ -118,12 +124,13 @@ export class Sessions {
         <td class="num">${energyCell(s, "ah", 2)}</td>
         <td class="num">${energyCell(s, "kwh", 3)}</td>
         <td class="notes" title="${escapeHtml(st.notes || "")}">${escapeHtml(st.notes || "")}</td>
-        <td><button class="small ghost" data-edit="${escapeHtml(s.id)}" title="Nombre y configuración">✎ Editar</button></td>
+        <td>${s.remote ? "" : `<button class="small ghost" data-edit="${escapeHtml(s.id)}" title="Nombre y configuración">✎ Editar</button>`}</td>
       </tr>`);
     }
     this.table.innerHTML = `<table>${head}${out.join("")}</table>`;
     this.table.querySelectorAll("tr.sess").forEach((tr) => tr.addEventListener("click", (e) => {
       if (e.target.closest("[data-edit]")) return;
+      if (tr.dataset.sha) { this.fetchShared(tr); return; }
       this.close();
       this.onOpen(tr.dataset.id);
     }));
@@ -145,6 +152,24 @@ export class Sessions {
       `${notOpened ? ` · <span class="dim">${notOpened} sin abrir</span>` : ""}</span>`;
   }
 
+  /** Team recording that is not on this PC: download, decode and open. */
+  async fetchShared(tr) {
+    if (this.fetching) return;
+    this.fetching = true;
+    tr.classList.add("busy");
+    this.toast("Descargando de Drive y decodificando…");
+    try {
+      const res = await api.fetchShared(tr.dataset.sha);
+      this.close();
+      await this.onOpen(res.id);
+    } catch (err) {
+      tr.classList.remove("busy");
+      this.toast(err.message, true);
+    } finally {
+      this.fetching = false;
+    }
+  }
+
   async importLoose(name, button) {
     button.disabled = true;
     button.textContent = "Decodificando…";
@@ -152,7 +177,7 @@ export class Sessions {
       const res = await api.importLoose(name);
       this.close();
       await this.onOpen(res.id);
-      this.toast(res.existed ? "Ya estaba importada: abierta" : `Importada como ${res.id}`);
+      this.toast(res.share_error || (res.existed ? "Ya estaba importada: abierta" : `Importada como ${res.id}`), !!res.share_error);
       if (!res.existed) this.onEdit(res.id, { fresh: true });
     } catch (err) {
       this.toast(err.message, true);
@@ -176,7 +201,7 @@ export class Sessions {
       const res = await api.upload(file, progress);
       this.close();
       await this.onOpen(res.id);
-      this.toast(res.existed ? "Esta grabación ya estaba guardada: abierta" : `Guardada en logs/${res.id}`);
+      this.toast(res.share_error || (res.existed ? "Esta grabación ya estaba guardada: abierta" : `Guardada en logs/${res.id}`), !!res.share_error);
       if (!res.existed) this.onEdit(res.id, { fresh: true });
     } catch (err) {
       this.toast(`No se pudo subir: ${err.message}`, true);
