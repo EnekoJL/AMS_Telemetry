@@ -192,10 +192,13 @@ of the charts.
   motor brakes), speed and revs, temperatures of motor, inverter and battery (hottest
   NTC) in amber / red at the limits of the viewer, pack voltage and current. On the
   charts, a dot on every line marks the instant of the bike.
-- **Rider** (button *Piloto*, `js/rider_pose.js` + `js/rider.js`): a dummy, **not
-  recorded**. Its posture is worked out from the ride: hangs off with the lean (all the
-  way from 38°, starting 0.3 s before the bike), tucks behind the screen above about
-  100 km/h and sits up to brake. Do not read riding technique from it.
+- **Rider** (button *Piloto*, `js/rider_pose.js` + `js/rider.js`): a dummy in race
+  leathers, **not recorded**. Its posture is worked out from the ride: tucked behind the
+  screen when upright, sits up to brake, hangs off with the lean (all the way from 38°,
+  starting 0.3 s before the bike). The knee slider rests on the asphalt or the kerb and
+  folds in if the bike leans more: it never goes through (tested on the whole mesh). Do
+  not read riding technique from it. The figure, `frontend/vendor/rider/rider.glb`, is
+  made by `scripts/build_rider.py`: run it again after changing `REST` or the bones.
 - **Not shown because it is not recorded:** suspension and steering.
 - **Circuits** (`src/AMS_Viewer/circuits/`, `circuits.py`): recognised by the GPS; anywhere
   else a flat 9 m road is drawn under the ride. The selector next to the speed shows

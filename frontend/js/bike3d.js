@@ -54,6 +54,7 @@ export class BikeScene {
     this.wheels = [];
     this.cam = { ...CAMERAS.tras };
     this.camHeading = null;
+    this.rider = new Rider();
     this.applyTheme();
     this.setBike(simpleBike(), SIMPLE_BIKE);
   }
@@ -80,9 +81,7 @@ export class BikeScene {
     });
     this.wheels = ["wheel_front", "wheel_rear"].map((n) => model.getObjectByName(n)).filter(Boolean);
     this.roll.add(model);
-    const shown = this.rider?.group.visible ?? true;
-    this.rider = new Rider(contacts);
-    this.rider.group.visible = shown;
+    this.rider.bike = contacts;
     this.roll.add(this.rider.group);
   }
 
@@ -121,11 +120,21 @@ export class BikeScene {
     }
     const [lo, hi] = range(ride.speed_kmh.filter((v) => v !== null).concat(0));
     const now = all.filter((i) => ride.t[i] >= w.t0 && ride.t[i] <= w.t1);
-    this.ground.add(this.ribbon(ride, now, 0.22, 0.03, (i) => rampColor(((ride.speed_kmh[i] ?? lo) - lo) / (hi - lo || 1))));
+    this.ground.add(this.ribbon(ride, now, 0.22, 0.024, (i) => rampColor(((ride.speed_kmh[i] ?? lo) - lo) / (hi - lo || 1))));
     if (gate) {
       const at = circuit ? nearestStation(circuit, gate.x - ride.circuit.dx, gate.y - ride.circuit.dy) : null;
       this.ground.add(finishLine(at ? { ...gate, ...at, x: at.x + ride.circuit.dx, y: at.y + ride.circuit.dy, z: at.z - this.base } : gate));
     }
+  }
+
+  /** Height of the asphalt or the kerb under a point of the bike, over the plane of its tyres. */
+  groundUnder(p) {
+    const [ride, , , c] = this.track ?? [];
+    if (!c) return 0;
+    this.yaw.updateMatrixWorld();
+    const local = new THREE.Vector3(...p).applyMatrix4(this.roll.matrix), world = local.clone().applyMatrix4(this.pitch.matrixWorld);
+    // never under the plane of the tyres: the speed line is painted there
+    return Math.max(roadHeight(c, world.x - ride.circuit.dx, -world.z - ride.circuit.dy) - this.base - (world.y - local.y), 0);
   }
 
   height(z) { return z === null || z === undefined ? 0 : z - this.base; }
@@ -176,7 +185,7 @@ export class BikeScene {
       this.pitch.rotation.z = -Math.atan((s.slope_pct ?? 0) / 100);      // nose (-x) up on a climb
       this.yaw.rotation.y = Math.atan2(-Math.cos(s.heading_deg * RAD), -Math.sin(s.heading_deg * RAD));
       this.roll.rotation.x = -(s.lean_deg ?? 0) * RAD;       // + = right
-      if (this.rider.group.visible) this.rider.pose(s);
+      if (this.rider.group.visible) this.rider.pose(s, (p) => this.groundUnder(p));
       for (const w of this.wheels) w.rotation.z = ((s.dist_m ?? 0) / WHEEL_R) % (2 * Math.PI);
       this.sun.target.position.copy(this.yaw.position);
       this.sun.position.copy(this.yaw.position).add(new THREE.Vector3(2, 7, 2.5));
@@ -265,7 +274,25 @@ function nearestStation(c, x, y) {
   let i = 0, best = Infinity;
   c.x.forEach((v, k) => { const d = (v - x) ** 2 + (c.y[k] - y) ** 2; if (d < best) { best = d; i = k; } });
   const j = (i + 1) % c.x.length;
-  return { x: c.x[i], y: c.y[i], z: c.z[i], width: c.left_m[i] + c.right_m[i], heading_deg: Math.atan2(c.x[j] - c.x[i], c.y[j] - c.y[i]) / RAD };
+  return { i, x: c.x[i], y: c.y[i], z: c.z[i], width: c.left_m[i] + c.right_m[i], heading_deg: Math.atan2(c.x[j] - c.x[i], c.y[j] - c.y[i]) / RAD };
+}
+
+/** Height of the drawn road, kerb or verge at a point. Before and after a kerb it ramps up, so nothing jumps. */
+function roadHeight(c, x, y) {
+  const n = c.x.length, near = nearestStation(c, x, y).i;
+  // metres past the cross line of a station: the road is drawn between those lines
+  const past = (q) => {
+    const a = (q + n - 1) % n, b = (q + 1) % n, dx = c.x[b] - c.x[a], dy = c.y[b] - c.y[a];
+    return ((x - c.x[q]) * dx + (y - c.y[q]) * dy) / Math.hypot(dx, dy);
+  };
+  const i = past(near) >= 0 ? near : (near + n - 1) % n, p0 = past(i), p1 = past((i + 1) % n), k = clamp(p0 / (p0 - p1 || 1), 0, 1);
+  const j = (i + 1) % n, mix = (v) => v[i] + (v[j] - v[i]) * k;
+  const dx = c.x[j] - c.x[i], dy = c.y[j] - c.y[i], left = (dx * (y - c.y[i]) - dy * (x - c.x[i])) / Math.hypot(dx, dy);
+  const kerb = left > 0 ? c.kerb_left : c.kerb_right, out = Math.abs(left) - mix(left > 0 ? c.left_m : c.right_m);
+  const on = (q) => (kerb[(q + n) % n] ? 1 : 0), whole = on(i) && on(j);
+  const rise = whole ? 1 : Math.max(on(i) && on(i - 1) ? 1 - k : 0, on(j) && on(j + 1) ? k : 0);
+  const across = out < KERB_W + 0.08 ? clamp(out / KERB_W, 0, 1) : clamp((KERB_W + 0.3 - out) / 0.22, 0, 1);      // falls softly beyond it
+  return mix(c.z) + KERB_H * rise * across;
 }
 
 /** Chequered line across the road. */

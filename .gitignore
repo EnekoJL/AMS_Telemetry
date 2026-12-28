@@ -16,3 +16,4 @@ logs/
 
 # 3D bike of the team (design and sponsors): never in this public repository
 *.glb
+!frontend/vendor/rider/rider.glb
