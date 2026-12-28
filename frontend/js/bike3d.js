@@ -156,6 +156,7 @@ export class BikeScene {
     this.scene.fog = circuit ? new THREE.Fog(this.colors.sky, 220, 1100) : new THREE.Fog(this.colors.sky, 90, 420);
     this.ground.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
     this.ground.clear();
+    this.ghostLine = null;                                  // cleared with the rest
     const xs = ride.x.filter((v) => v !== null), ys = ride.y.filter((v) => v !== null);
     if (!xs.length) return;
     const [x0, x1] = range(xs), [y0, y1] = range(ys);
@@ -176,6 +177,25 @@ export class BikeScene {
       const at = circuit ? nearestStation(circuit, gate.x - ride.circuit.dx, gate.y - ride.circuit.dy) : null;
       this.ground.add(finishLine(at ? { ...gate, ...at, x: at.x + ride.circuit.dx, y: at.y + ride.circuit.dy, z: at.z - this.base } : gate));
     }
+    if (this.ghostLap) this.setGhostLine(...this.ghostLap);
+  }
+
+  /** Line of the ghost's lap on the road, see-through in its colour. No ride = none. */
+  setGhostLine(ride, lap) {
+    this.ghostLap = ride ? [ride, lap] : null;
+    if (this.ghostLine) {
+      this.ground.remove(this.ghostLine);
+      this.ghostLine.geometry.dispose();
+      this.ghostLine.material.dispose();
+      this.ghostLine = null;
+    }
+    if (!ride) return;
+    const idx = ride.t.map((_, i) => i).filter((i) => ride.t[i] >= lap.t0 && ride.t[i] <= lap.t1 && ride.heading_deg[i] !== null);
+    const color = cssVar("--ghost");
+    this.ghostLine = this.ribbon(ride, idx, 0.22, 0.03, () => color);
+    Object.assign(this.ghostLine.material, { transparent: true, opacity: 0.5, depthWrite: false });
+    this.ghostLine.renderOrder = -1;                        // before the shadow of the bike, which would hide it
+    this.ground.add(this.ghostLine);
   }
 
   /** Height of the asphalt or the kerb under a point of the bike, over the plane of its tyres. */
@@ -232,6 +252,7 @@ export class BikeScene {
    *  picture (the camera turns after the bike), 0 = jump there. ghost: sample of the other lap, or null. */
   draw(s, dt, ghost = null) {
     const put = (bike, at) => bike.place(at, this.height(at.z), (p) => this.groundUnder(p, bike));
+    if (this.ghostLine) this.ghostLine.visible = Boolean(ghost);
     if (this.ghost) {
       this.ghost.yaw.visible = Boolean(ghost) && ghost.x !== null && ghost.y !== null;
       if (this.ghost.yaw.visible) put(this.ghost, ghost);

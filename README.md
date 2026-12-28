@@ -193,7 +193,8 @@ of the charts.
   NTC) in amber / red at the limits of the viewer, pack voltage and current. On the
   charts, a dot on every line marks the instant of the bike.
   *Más datos* adds Iq, Id, motor current, modulation index and the lowest cell.
-- **Ghost** (selector *Fantasma*, `js/ghost.js`): another lap rides along as a see-through bike.
+- **Ghost** (selector *Fantasma*, `js/ghost.js`): another lap rides along as a see-through bike,
+  with its line on the road in the same colour.
   It can be the best lap, any lap of the session, or one of **another session** of this PC at the
   same place. It is drawn where it was at the **same time** since the line. The gap (+ = slower than the
   ghost) and its figures, in its colour next to yours, are the ones at the **same place** of the track.

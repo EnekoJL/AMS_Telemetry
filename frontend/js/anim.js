@@ -334,6 +334,7 @@ export class Animation {
     }
     if (this.wanted !== key || this.ride !== ride) return;       // something else was chosen meanwhile
     this.ghost = ghost;
+    this.scene.setGhostLine(ghost?.ride, ghost?.lap);
     this.$(".an-pick").value = ghost?.key ?? "";
     this.paint(0);
   }
