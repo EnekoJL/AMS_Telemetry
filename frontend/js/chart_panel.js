@@ -210,7 +210,9 @@ export class ChartPanel {
       cursor: {
         sync: { key: this.mgr.syncKey, setSeries: false },
         drag: { x: true, y: false, setScale: false },
-        points: { show: false },
+        // a dot on every line at the cursor: with the animation it shows where the bike is
+        points: { size: 12, width: 2, fill: (u, i) => lineColor(u, i), stroke: () => C.surface },
+        dataIdx: nearestValue,
         bind: { dblclick: () => null },
       },
       scales: { x: { time: false }, y: { range: padRange }, ...(twoAxes ? { y2: { range: padRange } } : {}) },
@@ -395,6 +397,17 @@ export class ChartPanel {
     }
     ctx.restore();
   }
+}
+
+const lineColor = (u, i) => { const s = u.series[i].stroke; return typeof s === "function" ? s(u, i) : s; };
+
+/** Closest point with a value: the slow signals have holes between the fast ones. */
+function nearestValue(u, seriesIdx, idx) {
+  if (!seriesIdx || idx === null || idx === undefined) return idx;
+  const ys = u.data[seriesIdx];
+  if (ys[idx] !== null && ys[idx] !== undefined) return idx;
+  for (let k = 1; k <= 40; k++) for (const i of [idx - k, idx + k]) if (ys[i] !== null && ys[i] !== undefined) return i;
+  return idx;
 }
 
 /** y range with 6 % padding; flat lines get ±1. */

@@ -10,7 +10,8 @@ import { rampColor } from "./format.js";
 import { cssVar } from "./theme.js";
 
 const RAD = Math.PI / 180;
-const TRACK_W = 9;             // drawn width, m: the real one is not recorded
+const TRACK_W = 9;             // drawn width at a place that is no known circuit, m
+const KERB_W = 1.1, KERB_H = 0.05, VERGE_W = 2.4;
 const WHEEL_R = 0.3;
 const MAX_STEP_M = 8;          // farther than this between two 20 Hz points = GPS outage
 
@@ -41,11 +42,13 @@ export class BikeScene {
     this.ground = new THREE.Group();
     this.shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(6, 6).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.45 }));
     this.shadowPlane.receiveShadow = true;
-    this.shadowPlane.position.y = 0.03;
+    this.shadowPlane.position.y = 0.02;
     this.yaw = new THREE.Group();        // where it points
+    this.pitch = new THREE.Group();      // up or down the hill
     this.roll = new THREE.Group();       // lean, about the line between the two contact patches
-    this.yaw.add(this.roll);
-    this.scene.add(this.ground, this.shadowPlane, this.yaw);
+    this.pitch.add(this.roll, this.shadowPlane);
+    this.yaw.add(this.pitch);
+    this.scene.add(this.ground, this.yaw);
     this.wheels = [];
     this.cam = { ...CAMERAS.tras };
     this.camHeading = null;
@@ -80,42 +83,52 @@ export class BikeScene {
   applyTheme() {
     const dark = document.documentElement.dataset.theme !== "light";
     this.colors = { sky: dark ? "#1c2320" : "#dfe8e2", grass: dark ? "#1f2a23" : "#cfdccf",
-                    road: dark ? "#3a413d" : "#8d9690", edge: dark ? "#cfd8d2" : "#ffffff" };
+                    road: dark ? "#3a3f41" : "#8d9690", edge: dark ? "#cfd8d2" : "#ffffff" };
     this.scene.background = new THREE.Color(this.colors.sky);
-    this.scene.fog = new THREE.Fog(this.colors.sky, 90, 420);
     this.renderer.toneMappingExposure = dark ? 0.95 : 1.05;
     if (this.track) this.setTrack(...this.track);
   }
 
-  /** Road under the whole ride, the played part [t0, t1] as a line coloured by
-   *  speed (same colours as the map) and the finish line. gate: {x, y, heading_deg} | null */
-  setTrack(ride, w, gate) {
-    this.track = [ride, w, gate];
+  /** The known circuit (or, without one, a road under the whole ride), the played part [t0, t1] as a line coloured by
+   *  speed (same colours as the map) and the finish line. gate: {x, y, heading_deg} | null.
+   *  circuit: file of circuits.py; ride.circuit = where its frame is. */
+  setTrack(ride, w, gate, circuit) {
+    this.track = [ride, w, gate, circuit];
+    this.base = circuit ? Math.min(...circuit.z) : 0;       // heights from the lowest point of the road
+    this.scene.fog = circuit ? new THREE.Fog(this.colors.sky, 220, 1100) : new THREE.Fog(this.colors.sky, 90, 420);
     this.ground.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
     this.ground.clear();
     const xs = ride.x.filter((v) => v !== null), ys = ride.y.filter((v) => v !== null);
     if (!xs.length) return;
     const [x0, x1] = range(xs), [y0, y1] = range(ys);
     const size = Math.max(x1 - x0, y1 - y0) + 900;
+    const all = ride.t.map((_, i) => i).filter((i) => ride.heading_deg[i] !== null);
+    if (circuit) this.ground.add(...circuitMeshes(circuit, ride.circuit, this.base, this.colors));
+    else {
     const grass = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: this.colors.grass, toneMapped: false }));
     grass.position.set((x0 + x1) / 2, -0.06, -(y0 + y1) / 2);
     this.ground.add(grass);
-
-    const all = ride.t.map((_, i) => i).filter((i) => ride.heading_deg[i] !== null);
     this.ground.add(this.ribbon(ride, all, TRACK_W + 0.5, -0.03, () => this.colors.edge));
     this.ground.add(this.ribbon(ride, all, TRACK_W, 0, () => this.colors.road));
+    }
     const [lo, hi] = range(ride.speed_kmh.filter((v) => v !== null).concat(0));
     const now = all.filter((i) => ride.t[i] >= w.t0 && ride.t[i] <= w.t1);
-    this.ground.add(this.ribbon(ride, now, 0.22, 0.02, (i) => rampColor(((ride.speed_kmh[i] ?? lo) - lo) / (hi - lo || 1))));
-    if (gate) this.ground.add(finishLine(gate));
+    this.ground.add(this.ribbon(ride, now, 0.22, 0.03, (i) => rampColor(((ride.speed_kmh[i] ?? lo) - lo) / (hi - lo || 1))));
+    if (gate) {
+      const at = circuit ? nearestStation(circuit, gate.x - ride.circuit.dx, gate.y - ride.circuit.dy) : null;
+      this.ground.add(finishLine(at ? { ...gate, ...at, x: at.x + ride.circuit.dx, y: at.y + ride.circuit.dy, z: at.z - this.base } : gate));
+    }
   }
+
+  height(z) { return z === null || z === undefined ? 0 : z - this.base; }
 
   ribbon(ride, idx, width, y, color) {
     const pos = [], col = [], tri = [];
     const c = new THREE.Color();
     idx.forEach((i, n) => {
       const h = ride.heading_deg[i] * RAD, hx = (Math.cos(h) * width) / 2, hz = (Math.sin(h) * width) / 2;     // to its right
-      pos.push(ride.x[i] - hx, y, -ride.y[i] - hz, ride.x[i] + hx, y, -ride.y[i] + hz);
+      const up = y + this.height(ride.z?.[i]);
+      pos.push(ride.x[i] - hx, up, -ride.y[i] - hz, ride.x[i] + hx, up, -ride.y[i] + hz);
       c.set(color(i));
       col.push(c.r, c.g, c.b, c.r, c.g, c.b);
       const p = idx[n - 1];
@@ -151,11 +164,11 @@ export class BikeScene {
    *  picture (the camera turns after the bike), 0 = jump there. */
   draw(s, dt) {
     if (s && s.x !== null && s.y !== null) {
-      this.yaw.position.set(s.x, 0.02, -s.y);
+      this.yaw.position.set(s.x, 0.02 + this.height(s.z), -s.y);
+      this.pitch.rotation.z = -Math.atan((s.slope_pct ?? 0) / 100);      // nose (-x) up on a climb
       this.yaw.rotation.y = Math.atan2(-Math.cos(s.heading_deg * RAD), -Math.sin(s.heading_deg * RAD));
       this.roll.rotation.x = -(s.lean_deg ?? 0) * RAD;       // + = right
       for (const w of this.wheels) w.rotation.z = ((s.dist_m ?? 0) / WHEEL_R) % (2 * Math.PI);
-      this.shadowPlane.position.set(s.x, 0.03, -s.y);
       this.sun.target.position.copy(this.yaw.position);
       this.sun.position.copy(this.yaw.position).add(new THREE.Vector3(2, 7, 2.5));
       if (this.camHeading === null || !dt) this.camHeading = s.heading_deg;
@@ -165,8 +178,8 @@ export class BikeScene {
     const { az, el, dist } = this.cam;
     const a = ((this.camHeading ?? 0) + 180 - az) * RAD, flat = dist * Math.cos(el * RAD);
     const look = this.yaw.position;
-    this.camera.position.set(look.x + Math.sin(a) * flat, 0.55 + dist * Math.sin(el * RAD), look.z - Math.cos(a) * flat);
-    this.camera.lookAt(look.x, 0.55, look.z);
+    this.camera.position.set(look.x + Math.sin(a) * flat, look.y + 0.55 + dist * Math.sin(el * RAD), look.z - Math.cos(a) * flat);
+    this.camera.lookAt(look.x, look.y + 0.55, look.z);
     this.renderer.render(this.scene, this.camera);
   }
 }
@@ -174,17 +187,89 @@ export class BikeScene {
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 const range = (a) => a.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
 
+/** Terrain, painted verge, asphalt, white edge lines and kerbs of a known circuit. */
+function circuitMeshes(c, off, base, colors) {
+  const n = c.x.length, L = [], R = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i + n - 1) % n, b = (i + 1) % n, d = Math.hypot(c.x[b] - c.x[a], c.y[b] - c.y[a]);
+    const nx = -(c.y[b] - c.y[a]) / d, ny = (c.x[b] - c.x[a]) / d;        // to its left
+    L.push([nx, ny, c.left_m[i]]);
+    R.push([-nx, -ny, c.right_m[i]]);
+  }
+  // point at `out` metres beyond the edge of a side, `up` metres over the road
+  const at = (side, i, out, up) => [c.x[i] + off.dx + side[i][0] * (side[i][2] + out), c.z[i] - base + up, -(c.y[i] + off.dy + side[i][1] * (side[i][2] + out))];
+  const mid = (p, q, k) => p.map((v, j) => v + (q[j] - v) * k);
+  const strips = { flat: new Quads(), top: new Quads() };
+  const stripes = c.kerb_colors.map((h) => new THREE.Color(h)), green = [new THREE.Color("#e9efe9"), new THREE.Color("#2c9a63")];
+  const road = new THREE.Color(colors.road), white = new THREE.Color("#eef1ee"), verge = c.verge && new THREE.Color(c.verge);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const tone = road.clone().multiplyScalar(0.955 + 0.09 * ((i * 7919) % 13) / 13);      // uneven asphalt: the speed can be seen
+    strips.flat.add(at(L, i, 0, 0), at(R, i, 0, 0), at(L, j, 0, 0), at(R, j, 0, 0), tone);
+    for (const [side, kerb] of [[L, c.kerb_left], [R, c.kerb_right]]) {
+      strips.top.add(at(side, i, -0.22, 0.012), at(side, i, -0.08, 0.012), at(side, j, -0.22, 0.012), at(side, j, -0.08, 0.012), white);
+      if (verge) strips.flat.add(at(side, i, 0, -0.01), at(side, i, VERGE_W, -0.03), at(side, j, 0, -0.01), at(side, j, VERGE_W, -0.03), verge);
+      if (!kerb[i] || !kerb[j]) continue;
+      const a0 = at(side, i, 0, 0.008), a1 = at(side, i, KERB_W, KERB_H), b0 = at(side, j, 0, 0.008), b1 = at(side, j, KERB_W, KERB_H);
+      const pair = kerb[i] === 2 ? green : stripes;
+      strips.top.add(a0, a1, mid(a0, b0, 0.5), mid(a1, b1, 0.5), pair[0]);
+      strips.top.add(mid(a0, b0, 0.5), mid(a1, b1, 0.5), b0, b1, pair[1]);
+    }
+  }
+  return [terrain(c.terrain, off, base, colors.grass), strips.flat.mesh(), strips.top.mesh()];
+}
+
+class Quads {
+  constructor() { this.pos = []; this.col = []; }
+  add(a, b, c, d, color) {
+    this.pos.push(...a, ...b, ...c, ...b, ...d, ...c);
+    for (let k = 0; k < 6; k++) this.col.push(color.r, color.g, color.b);
+  }
+  mesh() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
+    return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }));
+  }
+}
+
+/** Ground from the height grid, shaded by its slope so that the hills are seen. */
+function terrain(t, off, base, color) {
+  const ny = t.z_dm.length / t.nx, pos = [], col = [], tri = [], c = new THREE.Color(color);
+  const h = (i, j) => t.z_dm[clamp(j, 0, ny - 1) * t.nx + clamp(i, 0, t.nx - 1)] / 10;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < t.nx; i++) {
+    pos.push(t.x0 + i * t.cell_m + off.dx, h(i, j) - base, -(t.y0 + j * t.cell_m + off.dy));
+    const gx = (h(i + 1, j) - h(i - 1, j)) / (2 * t.cell_m), gy = (h(i, j + 1) - h(i, j - 1)) / (2 * t.cell_m);
+    const s = clamp(1 + 1.6 * (gx - gy), 0.6, 1.5) * (0.97 + 0.06 * (((i * 31 + j * 17) % 7) / 7));
+    col.push(c.r * s, c.g * s, c.b * s);
+    if (i && j) { const a = j * t.nx + i; tri.push(a, a - 1, a - t.nx, a - 1, a - t.nx - 1, a - t.nx); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(tri);
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }));
+}
+
+/** Centre, width and height of the road next to a point: the finish line goes from edge to edge. */
+function nearestStation(c, x, y) {
+  let i = 0, best = Infinity;
+  c.x.forEach((v, k) => { const d = (v - x) ** 2 + (c.y[k] - y) ** 2; if (d < best) { best = d; i = k; } });
+  const j = (i + 1) % c.x.length;
+  return { x: c.x[i], y: c.y[i], z: c.z[i], width: c.left_m[i] + c.right_m[i], heading_deg: Math.atan2(c.x[j] - c.x[i], c.y[j] - c.y[i]) / RAD };
+}
+
 /** Chequered line across the road. */
 function finishLine(gate) {
   const g = new THREE.Group();
-  const side = TRACK_W / 18;
+  const side = (gate.width ?? TRACK_W) / 18;
   for (let row = 0; row < 2; row++) for (let k = 0; k < 18; k++) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(side, side).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: (row + k) % 2 ? "#ffffff" : "#101010" }));
     m.position.set((k - 8.5) * side, 0, (row - 0.5) * side);
     g.add(m);
   }
-  g.position.set(gate.x, 0.012, -gate.y);
+  g.position.set(gate.x, 0.02 + (gate.z ?? 0), -gate.y);
   g.rotation.y = -gate.heading_deg * RAD;
   return g;
 }

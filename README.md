@@ -186,8 +186,28 @@ of the charts.
   same formula with the GPS course instead of the positions gives the same within
   about 1° (median; 4° for 95 % of the points; 9 sessions of 2026-12-12). A real
   figure needs an IMU.
-- **Not shown because it is not recorded:** suspension, steering, rider and height of
-  the track. The road is drawn 9 m wide, whatever the real one is.
+- **Display:** lap clock and slope of the road, throttle, torque and power (blue when the
+  motor brakes), speed and revs, temperatures of motor, inverter and battery (hottest
+  NTC) in amber / red at the limits of the viewer, pack voltage and current. On the
+  charts, a dot on every line marks the instant of the bike.
+- **Not shown because it is not recorded:** suspension, steering and rider.
+- **Circuits** (`src/AMS_Viewer/circuits/`, `circuits.py`): recognised by the GPS; anywhere
+  else a flat 9 m road is drawn under the ride. The selector next to the speed shows
+  any circuit with a **sample lap, which is made up, not telemetry**.
+
+  | | FK1 (layout since September 2024) | MotorLand Aragón (FIM) |
+  |---|---|---|
+  | Road | **estimated:** centre from Sentinel-2 images of 2026 (10 m pixels, 14 averaged) and our GPS, 12 m wide (published average) | edges measured on the aerial photo; 5079 m against the official 5077.65 m |
+  | Kerbs | **estimated**, inside and at the exit of the corners | detected on the photo |
+  | Heights | terrain model older than the works, 1.8 m in all | terrain model, 50 m between lowest and highest |
+
+  The aerial photos of FK1 found on 2026-12-28 (IGN July 2023, Esri May 2024) are older
+  than the works: when a newer one is published, redo its file from it. Heights come
+  rounded to 1 m in a 5 m grid and are smoothed along the road: good for the hills, not
+  for bumps or camber.
+  Sources: PNOA photo and MDT height model, CC-BY 4.0 [scne.es](https://www.scne.es);
+  © OpenStreetMap contributors (ODbL) for the MotorLand centre line; Copernicus
+  Sentinel-2 data 2026.
 - **The bike:** `modelo/moto.glb` in the team folder. The viewer keeps a copy in
   `logs/.compartido/moto.glb`; without it a simple bike is drawn. It is the team's
   design with its sponsors, so **never commit it: this repository is public**. Format: glTF, metres,
@@ -325,6 +345,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   | `derived.py` | computed channels (power, Is, \|U\|, U máx, modulation index, Lq) |
   | `motion.py` | smoothed path, heading and lean angle from the GPS |
   | `animation.py` | what the 3D animation draws, 20 times a second |
+  | `circuits.py` | known circuits: road, kerbs and heights under the ride, sample lap |
   | `pulls.py` | counts the full-throttle pulls (Pasadas column) |
   | `lapcompare.py` | laps on a grid every 5 m from the line, scaled to the reference lap (Comparar vueltas) |
   | `decimate.py` | min/max per bucket, so peaks are never lost |
@@ -335,7 +356,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   `POST /api/sessions/import`, `GET /api/sessions/{id}` (catalog),
   `POST …/share`, `PUT /api/shared` (team folder), `POST /api/shared/fetch`,
   `PUT …/setup` (bike setup, validated), `GET /api/setups` (setups used),
-  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/motion` (animation), `GET /api/bike-model`, `GET /api/version`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
+  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/motion` (animation), `GET /api/bike-model`, `GET /api/circuits`, `/api/circuits/{id}` and `…/sample`, `GET /api/version`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
 - **Frontend** (`frontend/`, plain ES modules, no build):
   - uPlot 1.6.30 for the charts, Leaflet 1.9.4 for the map (`vendor/LICENSES.md`);
   - `charts.js` for zoom, cursor and layout;
@@ -381,8 +402,8 @@ dashboard limits (Testing_FK1), pinned in the same test.
 ## Tests
 
 ```bash
-python3 -m pytest -q      # 118 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
-                          # store, team database, setups, data, pulls, decimation, laps / energy, lean angle, lap compare, API, limits,
+python3 -m pytest -q      # 131 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+                          # store, team database, setups, data, pulls, decimation, laps / energy, lean angle, circuits, lap compare, API, limits,
                           # frontend served, frontend labels (tests/js, run with Node when installed)
 ```
 

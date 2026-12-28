@@ -8,7 +8,7 @@ export const cssVar = (name) => css.getPropertyValue(name).trim();
 export const C = {};
 function readColors() {
   Object.assign(C, {
-    ink2: cssVar("--ink-2"), ink3: cssVar("--ink-3"), grid: cssVar("--line-soft"), axis: cssVar("--line"),
+    surface: cssVar("--deck"), ink2: cssVar("--ink-2"), ink3: cssVar("--ink-3"), grid: cssVar("--line-soft"), axis: cssVar("--line"),
     warning: cssVar("--warning"), critical: cssVar("--critical"), cell: cssVar("--cell"), lapBand: cssVar("--lap-band"),
   });
 }

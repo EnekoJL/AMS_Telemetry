@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from AMS_Parser.log_format import BMS_FAULT_BITS
-from AMS_Viewer import __version__, channels as ch
+from AMS_Viewer import __version__, channels as ch, circuits
 from AMS_Viewer.animation import frames
 from AMS_Viewer.data import SessionCache, SessionData
 from AMS_Viewer.decimate import minmax, value_at
@@ -250,9 +250,31 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
         of the first fix, heading, lean and the signals of its display."""
         data = session_data(session_id)
         track = track_of(data)
-        out = frames(data, track)
-        return {"lat0": track.lat0, "lon0": track.lon0, "k_lon": track.k, "k_lat": M_PER_DEG_LAT,
+        out, circuit = frames(data, track)
+        return {"lat0": track.lat0, "lon0": track.lon0, "k_lon": track.k, "k_lat": M_PER_DEG_LAT, "circuit": circuit,
                 **{k: _clean(v, 3) for k, v in out.items()}}
+
+    @app.get("/api/circuits")
+    def circuit_list():
+        return {"circuits": circuits.names()}
+
+    def circuit_of(circuit_id: str) -> dict:
+        found = circuits.load(circuit_id)
+        if found is None:
+            raise StoreError(404, "Circuito desconocido")
+        return found
+
+    @app.get("/api/circuits/{circuit_id}")
+    def circuit(circuit_id: str):
+        """Road, kerbs and terrain of a circuit (circuits.py)."""
+        return circuit_of(circuit_id)
+
+    @app.get("/api/circuits/{circuit_id}/sample")
+    def circuit_sample(circuit_id: str):
+        """A made-up lap to look at the circuit, same shape as /motion. Not telemetry."""
+        c = circuit_of(circuit_id)
+        return {"lat0": c["lat0"], "lon0": c["lon0"], "circuit": {"id": c["id"], "dx": 0.0, "dy": 0.0}, "sample": True,
+                **{k: _clean(v, 3) for k, v in circuits.sample_ride(c).items()}}
 
     @app.get("/api/bike-model")
     def bike_model():

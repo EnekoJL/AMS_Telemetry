@@ -1,0 +1,109 @@
+"""Known circuits: file contents, placing a ride on them, the sample lap."""
+
+import numpy as np
+import pytest
+
+from AMS_Viewer import circuits
+
+IDS = [c["id"] for c in circuits.names()]
+
+
+def closed_length(c):
+    x, y = np.r_[c["x"], c["x"][0]], np.r_[c["y"], c["y"][0]]
+    return np.hypot(np.diff(x), np.diff(y)).sum()
+
+
+def test_the_two_circuits_are_there():
+    assert IDS == ["fk1", "motorland"]
+    assert circuits.load("../app") is None and circuits.load("nowhere") is None
+
+
+@pytest.mark.parametrize("cid", IDS)
+def test_file_is_complete_and_says_where_its_data_come_from(cid):
+    c = circuits.load(cid)
+    n = len(c["x"])
+    assert all(len(c[k]) == n for k in ("y", "z", "left_m", "right_m", "kerb_left", "kerb_right"))
+    assert set(c["kerb_left"]) | set(c["kerb_right"]) <= {0, 1, 2}
+    assert min(c["left_m"] + c["right_m"]) > 4 and max(c["left_m"] + c["right_m"]) < 10
+    assert closed_length(c) == pytest.approx(c["length_m"], rel=0.01)
+    assert len(c["terrain"]["z_dm"]) % c["terrain"]["nx"] == 0
+    assert c["source"] and c["edges"] and c["kerbs"] and c["heights"]
+
+
+def test_motorland_has_the_length_of_the_regulations_and_its_hills():
+    c = circuits.load("motorland")
+    assert c["length_m"] == pytest.approx(5077.65, abs=5)          # MotoStudent G.4.1.1, FIM layout
+    assert max(c["z"]) - min(c["z"]) == pytest.approx(50, abs=3)
+
+
+@pytest.mark.parametrize("cid", IDS)
+def test_the_ground_never_covers_the_road(cid):
+    c = circuits.load(cid)
+    t, x, y, z = c["terrain"], *(np.array(c[k]) for k in "xyz")
+    h = np.array(t["z_dm"]).reshape(-1, t["nx"]) / 10
+    tx, ty = np.roll(x, -1) - np.roll(x, 1), np.roll(y, -1) - np.roll(y, 1)
+    d = np.hypot(tx, ty)
+    for side in (-1, 0, 1):
+        w = side * (np.array(c["left_m"]) + 1)
+        u, v = (x - ty / d * w - t["x0"]) / t["cell_m"], (y + tx / d * w - t["y0"]) / t["cell_m"]
+        i, j = u.astype(int), v.astype(int)
+        cell = np.max([h[j, i], h[j, i + 1], h[j + 1, i], h[j + 1, i + 1]], axis=0)      # any split of the cell into triangles
+        fu, fv = u - i, v - j
+        ground = h[j, i] * (1 - fu) * (1 - fv) + h[j, i + 1] * fu * (1 - fv) + h[j + 1, i] * (1 - fu) * fv + h[j + 1, i + 1] * fu * fv
+        assert (ground < z).all() and (cell < z + 0.6).all()
+
+
+def test_place_gives_distance_height_and_slope():
+    c = {"x": [0, 10, 20, 30, 40, 30, 20, 10], "y": [0, 0, 0, 0, 5, 10, 10, 10], "z": [0, 1, 2, 3, 3, 3, 2, 1], "step_m": 10.0}
+    dist, z, slope = circuits.place(c, np.array([15.0, np.nan]), np.array([2.0, 0.0]))
+    assert dist[0] == pytest.approx(np.hypot(5, 2)) and z[0] == pytest.approx(1.5) and slope[0] == pytest.approx(10)
+    assert np.isnan(dist[1]) and np.isnan(z[1])
+
+
+def ride_at(cid, dlat=0.0):
+    c = circuits.load(cid)
+    lat0, lon0 = c["lat0"] + 0.001 + dlat, c["lon0"] - 0.001                 # the ride has another origin
+    x = np.array(c["x"]) + (c["lon0"] - lon0) * 111320 * np.cos(np.radians(c["lat0"]))
+    y = np.array(c["y"]) + (c["lat0"] - lat0 + dlat) * 110540
+    return lat0, lon0, x, y
+
+
+@pytest.mark.parametrize("cid", IDS)
+def test_find_recognises_a_ride(cid):
+    lat0, lon0, x, y = ride_at(cid)
+    here = circuits.find(lat0, lon0, x + 4, y, np.ones(len(x), bool))
+    assert here["id"] == cid
+    assert here["z"] == pytest.approx(circuits.load(cid)["z"], abs=0.6)
+
+
+def test_find_does_not_invent_a_circuit():
+    lat0, lon0, x, y = ride_at("fk1", dlat=0.5)                              # 55 km away
+    assert circuits.find(lat0, lon0, x, y, np.ones(len(x), bool)) is None
+    lat0, lon0, x, y = ride_at("fk1")
+    assert circuits.find(lat0, lon0, x * 0 - 200, y, np.ones(len(x), bool)) is None      # next to it, not on it
+    assert circuits.find(lat0, lon0, x, y, np.zeros(len(x), bool)) is None
+
+
+@pytest.mark.parametrize("cid", IDS)
+def test_sample_ride_is_one_smooth_lap(cid):
+    c = circuits.load(cid)
+    r = circuits.sample_ride(c)
+    assert all(np.isfinite(v).all() and len(v) == len(r["t"]) for v in r.values())
+    assert r["dist_m"][-1] == pytest.approx(c["length_m"], rel=0.02)
+    assert np.hypot(r["x"][-1] - r["x"][0], r["y"][-1] - r["y"][0]) < 5
+    assert np.abs(r["lean_deg"]).max() < 50 and r["speed_kmh"].min() > 15
+    turn = np.abs((np.diff(r["heading_deg"]) + 180) % 360 - 180)
+    assert turn.max() < 8                                                     # no jump where the lap closes
+
+
+def test_api(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from AMS_Viewer.app import create_app
+
+    api = TestClient(create_app(tmp_path))
+    assert [c["id"] for c in api.get("/api/circuits").json()["circuits"]] == IDS
+    assert api.get("/api/circuits/fk1").json()["id"] == "fk1"
+    sample = api.get("/api/circuits/motorland/sample").json()
+    assert sample["sample"] and sample["circuit"] == {"id": "motorland", "dx": 0, "dy": 0}
+    assert api.get("/api/circuits/none").status_code == 404 and api.get("/api/circuits/none/sample").status_code == 404

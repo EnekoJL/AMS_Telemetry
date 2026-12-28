@@ -23,6 +23,9 @@ export const api = {
   series: (id, ids, t0, t1, n, signal) =>
     json(`${base(id)}/series?` + new URLSearchParams({ ch: ids.join(","), t0, t1, n }), { signal }),
   at: (id, t, signal) => json(`${base(id)}/at?t=${t}`, { signal }),
+  circuits: () => json("/api/circuits"),
+  circuit: (id) => json(`/api/circuits/${encodeURIComponent(id)}`),
+  circuitSample: (id) => json(`/api/circuits/${encodeURIComponent(id)}/sample`),
   motion: (id) => json(`${base(id)}/motion`),
   laps: (id) => json(`${base(id)}/laps`),
   lapCompare: (id, ref) => json(`${base(id)}/lapcompare` + (ref === null || ref === undefined ? "" : `?ref=${ref}`)),
