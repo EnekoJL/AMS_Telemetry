@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.interpolate import RegularGridInterpolator
+from scipy.interpolate import PchipInterpolator, RegularGridInterpolator
 from scipy.ndimage import distance_transform_edt, gaussian_filter1d, label
 from skimage.transform import ProjectiveTransform
 
@@ -179,12 +179,29 @@ def height_to_v(y):
     return 0.5 + np.arcsin(np.clip(y / 0.1272, -1, 1)) / np.pi
 
 
+# The strokes of the top on each side photo, from the nape to the visor: next to the middle
+# of the helmet (its outline) and on the side (over the name or the dog, then along the visor).
+TOP_RIGHT = [(760, 525), (900, 580), (1020, 655), (1105, 765), (1140, 900), (1155, 1060), (1180, 1240), (1140, 1395)], [(640, 560), (700, 680), (745, 800), (775, 930), (800, 1050), (830, 1170), (865, 1275), (930, 1350)]
+TOP_LEFT = [(690, 608), (590, 606), (480, 622), (380, 662), (285, 730), (197, 835), (137, 960), (115, 1095)], [(655, 725), (600, 742), (530, 735), (455, 742), (385, 800), (330, 890), (270, 985), (180, 1065)]
+
+
+def _strokes(photo, curves, ahead, up, left):
+    """The side photos see the top edge-on and would smear it: its strokes are straightened
+    and laid from back to front, side by side."""
+    way = np.degrees(np.arctan2(ahead, up - 0.02))
+    s, t = np.clip((way + 52) / (62 + 52), 0, 1), np.clip(np.abs(left) / 0.108, 0, 1)
+    middle, side = (np.array(c, float) for c in curves)
+    at = np.linspace(0, 1, len(middle))
+    line = lambda c, k: PchipInterpolator(at, c[:, k])(s)
+    return photo(*(line(middle, k) * (1 - t) + line(side, k) * t for k in (0, 1)))
+
+
 def helmet_texture(folder, point, normal, size=(2048, 1024)):
     """Unrolled helmet: turn across (back at both ends, front in the middle), height up."""
     folder = Path(folder)
     turn = (np.arange(size[0]) + 0.5) / size[0] * 2 * np.pi - np.pi
     v = 1 - (np.arange(size[1]) + 0.5) / size[1]
-    y = np.clip(0.1272 * np.sin((v - 0.5) * np.pi), -0.1215, 0.1262)
+    y = np.clip(0.1272 * np.sin((v - 0.5) * np.pi), -0.1215, 0.12698)
     yy, tt = np.meshgrid(y, turn, indexing="ij")
     p, n = point(yy, tt), normal(yy, tt)
     # the side photos see round to 25 degrees from the back, where the back one is needed:
@@ -199,7 +216,12 @@ def helmet_texture(folder, point, normal, size=(2048, 1024)):
     img_l = side_l(-0.582 * a - 0.813 * b, 0.813 * a - 0.582 * b)
     fit = ProjectiveTransform.from_estimate(np.array([q for _, q in RIGHT_AT]), np.array([q for q, _ in RIGHT_AT], float))
     q = fit(np.stack([ahead.ravel(), up.ravel()], 1)).reshape(*ahead.shape, 2)
-    img_r = _sampler(*_photo(folder / "casco1.1.jpeg", RIGHT, RIGHT_VISOR))(q[..., 0], q[..., 1])
+    side_r = _sampler(*_photo(folder / "casco1.1.jpeg", RIGHT, RIGHT_VISOR))
+
+    img_r = side_r(q[..., 0], q[..., 1])
+    top = np.clip((p[..., 1] - 0.073) / 0.004, 0, 1)[..., None]
+    img_l = img_l * (1 - top) + _strokes(side_l, TOP_LEFT, -p[..., 0], p[..., 1], p[..., 2]) * top
+    img_r = img_r * (1 - top) + _strokes(side_r, TOP_RIGHT, -p[..., 0], p[..., 1], p[..., 2]) * top
 
     a, inside = _photo(folder / "casco1.jpeg", BACK)
     white = np.array([np.percentile(a[r][inside[r]], 88, axis=0) if inside[r].sum() > 50 else (np.nan,) * 3 for r in range(a.shape[0])])
@@ -210,7 +232,7 @@ def helmet_texture(folder, point, normal, size=(2048, 1024)):
     img_b = _sampler(a, inside)(545 - p[..., 2] * 6200, np.interp(-up, (-0.127, 0.030, 0.115), (165, 838, 1290)))
 
     w_b = np.clip((37 - from_back) / 5, 0, 1) * np.clip((n[..., 0] - 0.4) / 0.2, 0, 1) * np.clip((0.118 - up) / 0.02, 0, 1)
-    w_l = np.clip(0.5 + left / 0.012, 0, 1)
+    w_l = np.clip(0.5 + left / 0.004, 0, 1)
     side = img_l * w_l[..., None] + img_r * (1 - w_l[..., None])
     out = side * (1 - w_b[..., None]) + img_b * w_b[..., None]
     # no photo of the front: the chin bar is white there
