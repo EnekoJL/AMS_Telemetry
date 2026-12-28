@@ -192,6 +192,18 @@ of the charts.
   motor brakes), speed and revs, temperatures of motor, inverter and battery (hottest
   NTC) in amber / red at the limits of the viewer, pack voltage and current. On the
   charts, a dot on every line marks the instant of the bike.
+  *Más datos* adds Iq, Id, motor current, modulation index and the lowest cell.
+- **Ghost** (selector *Fantasma*, `js/ghost.js`): another lap rides along as a see-through bike.
+  It can be the best lap, any lap of the session, or one of **another session** of this PC at the
+  same place. It is drawn where it was at the **same time** since the line. The gap (+ = slower than the
+  ghost) and its figures, in its colour next to yours, are the ones at the **same place** of the track.
+  - Every session has its own finish line, so the laps of the others are timed at the line of the open
+    one (`ghosts.py`): their times can differ from those of their own lap tower.
+  - On a known circuit the same place is found by the metres along the road (`road_m`). Metres
+    ridden change with the line taken: matching by them put the same corner up to 20 m apart
+    (1 s) on FK1. *Comparar vueltas* still matches by metres ridden, so its Δ can differ in the
+    middle of a lap; at the finish both give the lap time difference.
+  - The GPS error (1 to 4 m, not the same in each session) is in it: do not compare lines by the decimetre.
 - **Rider** (button *Piloto*, `js/rider_pose.js` + `js/rider.js`): a dummy in race
   leathers, **not recorded**. Its posture is worked out from the ride: tucked behind the
   screen with the knees against the tank when upright, sits up to brake, hangs off with the lean (all the way from 38°,
@@ -207,7 +219,7 @@ of the charts.
   logos stretch where the suit bends, gloves and boots are plain black.
 - **Cost** (MotorLand lap at 1902x947, Chrome, 2026-12-28): with bike and team rider 3.3 ms of
   GPU per picture on an Intel UHD (13th gen), 1 ms on an RTX 4060; about 5 % of the CPU
-  of an i7-13620H; nothing while paused. Kept low by: at most 60 to 80 pictures a second, no
+  of an i7-13620H; nothing while paused. A ghost adds 0.8 ms on the Intel UHD (measured on FK1). Kept low by: at most 60 to 80 pictures a second, no
   `transmission` materials (three.js would draw the scene twice), rider of 48 000 triangles
   (`BODY_TRIANGLES`). Most of what is left is the bike model, 244 000 triangles.
 - **Not shown because it is not recorded:** suspension and steering.
@@ -370,6 +382,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
   | `derived.py` | computed channels (power, Is, \|U\|, U máx, modulation index, Lq) |
   | `motion.py` | smoothed path, heading and lean angle from the GPS |
   | `animation.py` | what the 3D animation draws, 20 times a second |
+  | `ghosts.py` | laps of other sessions timed at the finish line of the open one |
   | `circuits.py` | known circuits: road, kerbs and heights under the ride, sample lap |
   | `pulls.py` | counts the full-throttle pulls (Pasadas column) |
   | `lapcompare.py` | laps on a grid every 5 m from the line, scaled to the reference lap (Comparar vueltas) |
@@ -381,13 +394,13 @@ dashboard limits (Testing_FK1), pinned in the same test.
   `POST /api/sessions/import`, `GET /api/sessions/{id}` (catalog),
   `POST …/share`, `PUT /api/shared` (team folder), `POST /api/shared/fetch`,
   `PUT …/setup` (bike setup, validated), `GET /api/setups` (setups used),
-  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/motion` (animation), `GET /api/bike-model`, `GET /api/rider-model`, `GET /api/circuits`, `/api/circuits/{id}` and `…/sample`, `GET /api/version`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
+  `…/series?ch=&t0=&t1=&n=`, `…/at?t=`, `…/track`, `…/motion` and `…/ghosts` (animation), `GET /api/bike-model`, `GET /api/rider-model`, `GET /api/circuits`, `/api/circuits/{id}` and `…/sample`, `GET /api/version`, `…/lapcompare?ref=&laps=`, `…/files`, `…/zip`.
 - **Frontend** (`frontend/`, plain ES modules, no build):
   - uPlot 1.6.30 for the charts, Leaflet 1.9.4 for the map (`vendor/LICENSES.md`);
   - `charts.js` for zoom, cursor and layout;
   - `chart_panel.js` for one panel;
   - `lap_view.js` for Comparar vueltas, `lap_map.js` for its mini map;
-  - `anim.js` for the animation panel, `ride.js` for its playback, `bike3d.js` for the 3D scene (three.js 0.170);
+  - `anim.js` for the animation panel, `ride.js` for its playback, `ghost.js` for the other lap, `bike3d.js` for the 3D scene (three.js 0.170);
   - `tv_boot.js` for the modo tele scale;
   - `sessions.js` for the sessions page, `team_db.js` for its team database strip, `setup.js` for the bike setup form and labels;
   - `map.js`, `hud.js`, `app.js`.

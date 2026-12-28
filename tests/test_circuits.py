@@ -56,9 +56,25 @@ def test_the_ground_never_covers_the_road(cid):
 
 def test_place_gives_distance_height_and_slope():
     c = {"x": [0, 10, 20, 30, 40, 30, 20, 10], "y": [0, 0, 0, 0, 5, 10, 10, 10], "z": [0, 1, 2, 3, 3, 3, 2, 1], "step_m": 10.0}
-    dist, z, slope = circuits.place(c, np.array([15.0, np.nan]), np.array([2.0, 0.0]))
+    dist, z, slope, along = circuits.place(c, np.array([15.0, np.nan]), np.array([2.0, 0.0]))
     assert dist[0] == pytest.approx(np.hypot(5, 2)) and z[0] == pytest.approx(1.5) and slope[0] == pytest.approx(10)
     assert np.isnan(dist[1]) and np.isnan(z[1])
+    assert along[0] == pytest.approx(15) and np.isnan(along[1])
+
+
+def test_road_metres_add_up_lap_after_lap_whatever_the_line():
+    c = circuits.load("fk1")
+    x, y = np.tile(c["x"], 2), np.tile(c["y"], 2)
+    nx, ny = -np.gradient(y), np.gradient(x)
+    norm = np.hypot(nx, ny)
+    lap = len(c["x"]) * c["step_m"]
+    for off in (0.0, 3.0, -3.0):                                    # middle, left and right of the road
+        dist, _, _, along = circuits.place(c, x + nx / norm * off, y + ny / norm * off)
+        m = circuits.road_metres(c, dist, along)
+        assert m[-1] - m[0] == pytest.approx(2 * lap - c["step_m"], abs=2 * c["step_m"])
+        assert np.abs(m - m[0] - np.arange(len(m)) * c["step_m"]).max() < 4.0
+    away = circuits.road_metres(c, np.array([1.0, 60.0, 1.0]), np.array([5.0, 6.0, 7.0]))
+    assert np.isnan(away[1]) and away[2] == 7.0                    # box, paddock: no place on the road
 
 
 def ride_at(cid, dlat=0.0):

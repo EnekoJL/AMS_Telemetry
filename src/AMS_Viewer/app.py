@@ -20,6 +20,7 @@ from AMS_Viewer import __version__, channels as ch, circuits
 from AMS_Viewer.animation import frames
 from AMS_Viewer.data import SessionCache, SessionData
 from AMS_Viewer.decimate import minmax, value_at
+from AMS_Viewer.ghosts import Ghosts
 from AMS_Viewer.lapcompare import MAX_LAPS, lap_traces
 from AMS_Viewer.laps import M_PER_DEG_LAT, Gate, Track, auto_gate, manual_gate
 from AMS_Viewer.limits import LIMITS
@@ -98,6 +99,7 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
     store = Store(logs_root, max_upload_B)
     shared = Shared(store)
     cache = SessionCache()
+    ghosts = Ghosts()
     app = FastAPI(title="AMS Telemetry Viewer")
 
     @app.exception_handler(StoreError)
@@ -237,12 +239,22 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
     def track_of(data: SessionData) -> Track:
         return Track(data.track_t, data.track_lat, data.track_lon, data.track_speed)
 
+    def gate_of(session_id: str, track: Track) -> Optional[Gate]:
+        saved = store.meta(session_id).get("gate")
+        return Gate.from_dict(saved) if saved else auto_gate(track)
+
     def report(session_id: str):
         data = session_data(session_id)
         track = track_of(data)
-        saved = store.meta(session_id).get("gate")
-        gate = Gate.from_dict(saved) if saved else auto_gate(track)
-        return laps_report(data, track, gate)
+        return laps_report(data, track, gate_of(session_id, track))
+
+    @app.get("/api/sessions/{session_id}/ghosts")
+    def ghost_laps(session_id: str):
+        """Laps of the other sessions of this PC ridden at the same place, timed at the
+        finish line of this one (each session has its own), for the ghost of the animation."""
+        gate = gate_of(session_id, track_of(session_data(session_id)))
+        others = [] if gate is None else [m["id"] for m in store.sessions() if m["id"] != session_id and not m.get("sim_data")]
+        return {"sessions": ghosts.laps(gate, [(i, store.session_dir(i)) for i in others])}
 
     @app.get("/api/sessions/{session_id}/motion")
     def motion(session_id: str):

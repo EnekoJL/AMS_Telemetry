@@ -1,13 +1,16 @@
 // Animation: the 3D bike rides the recorded lap, leaning as the GPS says
 // (motion.py), in the place of the map. The charts and the values strip
-// follow it; with it paused, it follows the cursor of the charts.
+// follow it; with it paused, it follows the cursor of the charts. Another lap can
+// ride along as a ghost (ghost.js), its figures next to the ones of this lap.
 import { api } from "./api.js";
 import { escapeHtml, fmtLap, fmtTime, limitClass, limitFor } from "./format.js";
+import { ghostAt, lapPath, placeKey, toFrameOf } from "./ghost.js";
 import { projectTrack } from "./lap_map.js";
 import { lapAt, lapName } from "./laps.js";
 import { layout } from "./layout.js";
 import { advance, playWindow, sampleRide } from "./ride.js";
 import { riderMoves } from "./rider_pose.js";
+import { dateLabel } from "./setup.js";
 import { on, state } from "./state.js";
 
 const RATES = [0.25, 0.5, 1, 2, 4];
@@ -17,18 +20,27 @@ const MIN_FRAME_MS = 12;       // 60 to 80 pictures a second are enough: a 144 H
 const MAP = { width: 170, maxHeight: 130, pad: 10 };
 const GAUGE = 60;               // degrees at the ends of the lean gauge
 const DIAL_RPM = 7000;          // end of the rev counter; its red part starts at the red limit
-const FULL_TORQUE = 100, FULL_POWER = 40;      // Nm and kW of a full bar (peaks of the motor guide)
-const TEMPS = [["motor_C", "Motor", "inverter.motor_temp_C", 120], ["inverter_C", "Inversor", "inverter.heatsink_temp_C", 90],
-               ["battery_C", "Batería", "bms.ntc_max_C", 60]];        // signal, label, channel (its limits), °C of a full bar
+const MORE_KEY = "ams.anim.more", GHOST_KEY = "ams.anim.ghost";
+// Rows of the display: [signal, label, unit, decimals, full bar, channel (its limits), blue when negative]
+const ENGINE = [["throttle_pct", "Puño", "%", 0, 100], ["torque_Nm", "Par", "Nm", 0, 100, null, true], ["power_kW", "Potencia", "kW", 1, 40, null, true]];   // peaks of the motor guide
+const TEMPS = [["motor_C", "Motor", "°", 0, 120, "inverter.motor_temp_C"], ["inverter_C", "Inversor", "°", 0, 90, "inverter.heatsink_temp_C"],
+               ["battery_C", "Batería", "°", 0, 60, "bms.ntc_max_C"]];
+const PHASES = [["iq_A", "Iq", "A", 0, 450], ["id_A", "Id", "A", 0, 450], ["motor_A", "I motor", "A", 0, 450], ["mod_pct", "Modulac.", "%", 0, 100]];
+const PACK = [["pack_V", "Pack", "V", 1, 126, "bms.pack_V"], ["battery_A", "Corriente", "A", 0, 450, null, true], ["cell_min_V", "Celda mín", "V", 2, 4.2, "bms.cell_min_V"]];
+const ROWS = [...ENGINE, ...TEMPS, ...PHASES, ...PACK];
 
 const DIAL = "M32.5 107.5 A53 53 0 1 1 107.5 107.5";       // 270 degrees, open at the bottom
-const bar = (name, label) => `<div class="an-row an-${name}"><span>${label}</span><em><i></i></em><b class="num">—</b></div>`;
+const rows = (list) => list.map(([key, label]) => `<div class="an-row an-${key}"><span>${label}</span><em><i></i><u></u></em><b class="num">—</b><s class="num"></s></div>`).join("");
+const num = (v, d = 0) => (v === null || v === undefined ? "—" : v.toFixed(d));
+const signed = (v, d) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(d)}`;
 
 export class Animation {
   constructor(el, { onTime, onClose, toast }) {
     Object.assign(this, { el, onTime, onClose, toast });
     this.scene = null;
     this.ride = null;
+    this.ghost = null;          // {ride, lap, label, own} riding along
+    this.others = [];           // laps of other sessions that can (api.ghosts)
     this.sample = null;         // circuit shown with a made-up lap instead of the session
     this.circuits = new Map();
     this.t = 0;
@@ -92,6 +104,9 @@ export class Animation {
   reset() {
     this.pause();
     this.sample = null;
+    this.ghost = null;
+    this.others = [];
+    this.line = null;
     if (this.scene) this.$(".an-circuit").value = "";
     this.ride = null;
   }
@@ -107,8 +122,8 @@ export class Animation {
     this.$(".an-sample").hidden = !this.sample;
     // a RaceBox session has GPS and lean only: no empty bars
     const has = (...keys) => keys.some((k) => r[k]?.some((v) => v !== null));
-    this.$(".an-engine").hidden = !this.sample && !has("throttle_pct", "torque_Nm", "power_kW");
-    this.$(".an-temps").hidden = !this.sample && !has(...TEMPS.map(([k]) => k), "pack_V", "battery_A");
+    this.$(".an-engine").hidden = !this.sample && !has(...ENGINE.map(([k]) => k));
+    this.$(".an-side-panel").hidden = !this.sample && !has(...[...TEMPS, ...PHASES, ...PACK].map(([k]) => k));
     this.$(".an-rpm").hidden = !this.sample && !has("rpm");
     this.$(".an-dial").classList.toggle("no-rpm", this.$(".an-rpm").hidden);
     this.$(".an-lean small").textContent = r.lean_measured ? "inclinación" : "inclinación est.";
@@ -118,6 +133,15 @@ export class Animation {
     bar.min = t0;
     bar.max = t1;
     this.drawMap();
+    const line = this.sample ? null : `${state.sessionId} ${g?.lat} ${g?.lon}`;
+    if (line !== this.line) {                                // another finish line: every lap is another one
+      this.line = line;
+      this.others = [];
+      if (this.ghost && !this.ghost.auto) this.ghost = null;
+      if (line && g) this.findOthers(line);
+    }
+    this.ghostMenu();
+    if (this.ghost?.auto || (!this.ghost && localStorage.getItem(GHOST_KEY) === "best")) this.setGhost("best");
     const c = this.sample ? null : state.cursorT;
     this.t = c !== null && c > t0 && c < t1 ? c : this.sample || state.selectedLap ? t0 : this.start();
     this.resize();
@@ -189,8 +213,10 @@ export class Animation {
   paint(dt) {
     if (!this.ride || !this.scene || !this.open) return;
     const s = sampleRide(this.ride, this.t);
-    this.scene.draw(s, dt);
-    const num = (v, d = 0) => (v === null ? "—" : v.toFixed(d));
+    const lap = this.sample ? null : lapAt(this.t);
+    const g = this.ghostNow(lap);
+    this.scene.draw(s, dt, g?.now);
+    this.paintGhost(g);
     this.$(".an-speed b").textContent = num(s.speed_kmh);
     const lean = s.lean_deg;
     this.$(".an-lean b").textContent = lean === null ? "—" : `${Math.abs(Math.round(lean))}°`;
@@ -198,34 +224,118 @@ export class Animation {
     this.$(".an-needle").setAttribute("transform", `rotate(${Math.min(Math.max(lean ?? 0, -GAUGE), GAUGE)} 50 52)`);
     this.$(".an-revs").style.strokeDashoffset = 100 - 100 * Math.min(Math.max((s.rpm ?? 0) / DIAL_RPM, 0), 1);
     this.$(".an-rpm").textContent = `${num(s.rpm ?? null)} rpm`;
-    this.bar("gas", s.throttle_pct, 100, (v) => `${num(v)} %`);
-    this.bar("torque", s.torque_Nm, FULL_TORQUE, (v) => `${num(v)} Nm`);
-    this.bar("power", s.power_kW, FULL_POWER, (v) => `${num(v, 1)} kW`);
-    for (const [key, , channel, full] of TEMPS) {
-      this.bar(key, s[key], full, (v) => `${num(v)}°`);
-      this.$(`.an-${key}`).dataset.state = limitClass(channel, s[key]);
-    }
-    this.bar("pack", s.pack_V, 126, (v) => `${num(v, 1)} V`);
-    this.$(".an-amps").textContent = s.battery_A === null || s.battery_A === undefined ? "— A" : `${num(s.battery_A)} A`;
+    for (const row of ROWS) this.row(row, s[row[0]] ?? null, g ? g.here[row[0]] ?? null : null);
     const slope = s.slope_pct ?? null;
     this.$(".an-slope").textContent = slope === null ? "" : `${Math.abs(slope) < 0.5 ? "→" : slope > 0 ? "↗" : "↘"} ${Math.abs(slope).toFixed(1)} %`;
-    const lap = this.sample ? null : lapAt(this.t);
     this.$(".an-clock").textContent = lap ? fmtLap(this.t - lap.t0) : fmtTime(this.t, 1);
     this.$(".an-clock-lap").textContent = lap ? lapName(lap) : this.sample ? "Muestra" : "Sesión";
     this.$(".an-lap").textContent = lap ? `${lapName(lap)} · ${fmtLap(this.t - lap.t0)}` : fmtTime(this.t, 2);
     this.$(".an-pos").value = this.t;
-    const p = this.mapPoints?.[Math.round(((this.t - this.ride.t[0]) / (this.ride.t.at(-1) - this.ride.t[0])) * (this.ride.t.length - 1))];
-    const dot = this.$(".an-map circle");
-    if (p && dot) { dot.setAttribute("cx", p[0]); dot.setAttribute("cy", p[1]); }
+    this.dot(".an-me", s);
+    this.dot(".an-other", g?.now ?? null);
   }
 
-  /** A bar of the display; negative (the motor brakes) fills it in another colour. */
-  bar(name, v, full, text) {
-    const el = this.$(`.an-${name}`);
-    const none = v === null || v === undefined;
-    el.querySelector("i").style.width = `${none ? 0 : Math.min(Math.abs(v) / full, 1) * 100}%`;
-    el.classList.toggle("regen", !none && v < 0);
-    el.querySelector("b").textContent = none ? "—" : text(v);
+  /** A row of the display: value, bar, and the ghost at this same place (mark on the bar and figure). */
+  row([key, , unit, digits, full, channel, regen], v, other) {
+    const el = this.cells[key];
+    const share = (x) => `${Math.min(Math.abs(x) / full, 1) * 100}%`;
+    el.fill.style.width = v === null ? "0%" : share(v);
+    el.value.textContent = v === null ? "—" : `${num(v, digits)}${unit === "°" ? "" : " "}${unit}`;
+    if (regen) el.root.classList.toggle("regen", v !== null && v < 0);
+    if (channel) el.root.dataset.state = limitClass(channel, v);
+    el.mark.hidden = other === null;
+    if (other !== null) el.mark.style.left = share(other);
+    el.other.textContent = num(other, digits);
+  }
+
+  dot(sel, s) {
+    const p = s && s.x !== null && s.y !== null && this.toMap ? this.toMap(s.x, s.y) : [-20, -20];
+    const el = this.$(sel);
+    el?.setAttribute("cx", p[0]);
+    el?.setAttribute("cy", p[1]);
+  }
+
+  // ---- ghost ----------------------------------------------------------------------
+
+  /** Where the ghost is now. null = none, or the bike is not in a timed lap. */
+  ghostNow(lap) {
+    const g = this.ghost;
+    if (!g || !lap || lap.kind !== "lap" || (g.own && g.lap.n === lap.n)) return null;
+    if (g.of !== lap) {                                      // another lap started: look its path up once
+      g.of = lap;
+      const key = placeKey(this.ride, g.ride);
+      g.path = lapPath(this.ride, lap, key);
+      g.other = lapPath(g.ride, g.lap, key);
+    }
+    return ghostAt(g.path, g.ride, g.other, this.t);
+  }
+
+  paintGhost(g) {
+    this.el.classList.toggle("ghosted", Boolean(g));
+    const box = this.$(".an-ghost");
+    box.hidden = !this.ghost;
+    this.$(".an-speed s").textContent = g ? num(g.here.speed_kmh) : "";
+    const lean = g ? g.here.lean_deg : null;
+    this.$(".an-needle2").setAttribute("transform", `rotate(${Math.min(Math.max(lean ?? 0, -GAUGE), GAUGE)} 50 52)`);
+    if (!this.ghost) return;
+    box.querySelector("span").textContent = this.ghost.label;
+    const late = g && Math.abs(g.delta_s) >= 0.005 ? g.delta_s > 0 : null;
+    box.dataset.state = late === null ? "" : late ? "loses" : "gains";
+    box.querySelector("b").textContent = g ? `${signed(g.delta_s, 2)} s` : "—";
+    const lap = lapAt(this.t);
+    box.querySelector("small").textContent = !g ? (this.ghost.own && lap?.n === this.ghost.lap.n && lap.kind === "lap" ? "es esta misma vuelta" : "solo en vueltas completas")
+      : g.ahead_m === null ? "ya ha cruzado la meta" : Math.abs(g.ahead_m) < 1 ? "a la par" : `${Math.abs(g.ahead_m).toFixed(0)} m ${g.ahead_m > 0 ? "por delante" : "por detrás"}`;
+  }
+
+  /** Laps of other sessions at this place: read in the background, the first time takes some seconds. */
+  async findOthers(line) {
+    const id = state.sessionId;
+    try {
+      const [{ sessions }, list] = await Promise.all([api.ghosts(id), api.sessions()]);
+      if (this.line !== line) return;
+      this.others = sessions.map((s) => ({ ...s, name: [dateLabel(s.id), list.sessions.find((m) => m.id === s.id)?.setup?.name].filter(Boolean).join(" · ") }));
+      this.ghostMenu();
+    } catch (err) { console.warn("ghosts", err); }
+  }
+
+  ghostMenu() {
+    const el = this.$(".an-pick");
+    const laps = this.sample ? [] : (state.laps?.laps ?? []).filter((l) => l.kind === "lap" && !l.cut);
+    const option = (value, text) => `<option value="${escapeHtml(value)}">${escapeHtml(text)}</option>`;
+    const group = (name, list) => (list.length ? `<optgroup label="${escapeHtml(name)}">${list.join("")}</optgroup>` : "");
+    el.innerHTML = option("", "Sin fantasma")
+      + group("Esta sesión", [...(laps.length > 1 ? [option("best", "Mejor vuelta")] : []), ...laps.map((l) => option(`|${l.n}`, `Vuelta ${l.n} · ${fmtLap(l.time_s)}`))])
+      + this.others.map((s) => group(s.name, s.laps.map((l) => option(`${s.id}|${l.n}`, `Vuelta ${l.n} · ${fmtLap(l.time_s)}${l.best ? " · mejor" : ""}`)))).join("");
+    el.disabled = this.sample !== null || !el.querySelector("optgroup");
+    el.value = this.ghost?.key ?? "";
+  }
+
+  /** key: "" none, "best" of this session, "<session>|<lap>" (empty session = this one). */
+  async setGhost(key) {
+    this.wanted = key;
+    const ride = this.ride, laps = (state.laps?.laps ?? []).filter((l) => l.kind === "lap");
+    let ghost = null;
+    if (key && !this.sample) {
+      const cut = key.lastIndexOf("|"), session = cut > 0 ? key.slice(0, cut) : "", n = Number(key.slice(cut + 1));
+      try {
+        const other = this.others.find((s) => s.id === session);
+        const lap = key === "best" ? laps.find((l) => l.best) : session ? other?.laps.find((l) => l.n === n) : laps.find((l) => l.n === n);
+        if (lap) {
+          let shown = ride;
+          if (session) {
+            if (this.cached?.id !== session) this.cached = { id: session, ride: await api.motion(session) };
+            shown = toFrameOf(ride, this.cached.ride);
+            Object.assign(shown, riderMoves(shown));
+          }
+          ghost = { key, lap, ride: shown, own: !session, auto: key === "best", label: `${session ? `${dateLabel(session)} · ` : ""}Vuelta ${lap.n} · ${fmtLap(lap.time_s)}` };
+          await this.scene.addGhost();
+        }
+      } catch (err) { this.toast(err.message, true); ghost = null; }
+    }
+    if (this.wanted !== key || this.ride !== ride) return;       // something else was chosen meanwhile
+    this.ghost = ghost;
+    this.$(".an-pick").value = ghost?.key ?? "";
+    this.paint(0);
   }
 
   /** Small map of the played part, turned like the main one. */
@@ -234,10 +344,10 @@ export class Animation {
     const shown = r.t.map((t, i) => t >= this.window.t0 && t <= this.window.t1 && r.heading_deg[i] !== null);
     // metres -> the degrees projectTrack takes, near the equator (cos = 1)
     const { height, points } = projectTrack(r.y.map((v, i) => (shown[i] ? v / 1e6 : null)), r.x.map((v, i) => (shown[i] ? v / 1e6 : null)), layout.mapRotation || 0, MAP);
-    this.mapPoints = points;
+    this.toMap = affine(r, points);
     let d = "", pen = "M";
     points.forEach((p) => { if (!p) { pen = "M"; return; } d += `${pen}${p[0].toFixed(1)} ${p[1].toFixed(1)}`; pen = "L"; });
-    this.$(".an-map").innerHTML = `<svg viewBox="0 0 ${MAP.width} ${height.toFixed(1)}" width="${MAP.width}" height="${height.toFixed(1)}"><path d="${d}"/><circle r="5" cx="-20" cy="-20"/></svg>`;
+    this.$(".an-map").innerHTML = `<svg viewBox="0 0 ${MAP.width} ${height.toFixed(1)}" width="${MAP.width}" height="${height.toFixed(1)}"><path d="${d}"/><circle class="an-other" r="4.5" cx="-20" cy="-20"/><circle class="an-me" r="5" cx="-20" cy="-20"/></svg>`;
   }
 
   resize() {
@@ -263,6 +373,12 @@ export class Animation {
     this.paint(0);
   }
 
+  setMore(on) {
+    localStorage.setItem(MORE_KEY, on ? "1" : "0");
+    this.el.classList.toggle("more", on);
+    this.$(".an-more").setAttribute("aria-pressed", on);
+  }
+
   toggleFull(force) {
     const full = force ?? !this.el.classList.contains("full");
     this.el.classList.toggle("full", full);
@@ -277,34 +393,48 @@ export class Animation {
         <div class="an-map"></div>
         <div class="map-tools"><div class="seg an-cams"></div>
           <button class="small an-rider" title="Muñeco orientativo: su postura sale de la inclinación, la velocidad y la frenada, no está grabada">Piloto</button>
+          <button class="small an-more" title="Iq, Id, corriente del motor, modulación y celda más baja">Más datos</button>
           <button class="small an-full" title="Pantalla completa (Esc para volver)">⤢</button>
           <button class="small an-close" title="Volver al mapa (A)">Ver mapa</button></div>
         <div class="an-top"><span class="an-clock-lap"></span><b class="num an-clock">—</b><span class="an-slope num" title="Pendiente de la pista (modelo de alturas del IGN)"></span></div>
-        <div class="an-temps">${TEMPS.map(([key, label]) => bar(key, label)).join("")}
-          <hr>${bar("pack", "Pack")}<div class="an-row"><span>Corriente</span><b class="num an-amps">—</b></div></div>
+        <div class="an-ghost" hidden title="Diferencia de tiempo en este mismo punto de la pista (+ = más lento que el fantasma). La moto se dibuja donde iba el fantasma en este mismo momento de su vuelta."><i></i><span></span><b class="num"></b><small class="num"></small></div>
+        <div class="an-side-panel" title="Con fantasma, la segunda cifra y la marca de la barra son su valor en este mismo punto de la pista">${rows(TEMPS)}<hr class="an-extra">
+          <div class="an-extra">${rows(PHASES)}</div><hr>${rows(PACK)}</div>
         <div class="an-hud">
           <div class="an-lean">
-            <svg viewBox="0 0 100 56"><path d="M10.2 29 A46 46 0 0 1 89.8 29"/><g class="an-needle"><line x1="50" y1="52" x2="50" y2="12"/></g></svg>
+            <svg viewBox="0 0 100 56"><path d="M10.2 29 A46 46 0 0 1 89.8 29"/><g class="an-needle2"><line x1="50" y1="52" x2="50" y2="12"/></g><g class="an-needle"><line x1="50" y1="52" x2="50" y2="12"/></g></svg>
             <b class="num">—</b><span class="an-side"></span><small></small></div>
-          <div class="an-engine">${bar("gas", "Puño")}${bar("torque", "Par")}${bar("power", "Potencia")}</div>
+          <div class="an-engine">${rows(ENGINE)}</div>
         </div>
         <div class="an-dial"><svg viewBox="0 0 140 140">
             <path class="bg" pathLength="100" d="${DIAL}"/><path class="red" pathLength="100" d="${DIAL}"/><path class="an-revs" pathLength="100" d="${DIAL}"/></svg>
-          <div class="an-speed"><b class="num">—</b><span>km/h</span><small class="num an-rpm"></small></div></div>
+          <div class="an-speed"><s class="num"></s><b class="num">—</b><span>km/h</span><small class="num an-rpm"></small></div></div>
         <div class="an-sample" hidden>Vuelta de muestra para ver el circuito: no es telemetría</div>
         <div class="an-note" hidden>Moto simplificada: falta el modelo 3D del equipo (modelo/moto.glb)</div>
       </div>
       <div class="an-bar"><button class="small an-play">▶</button>
         <input class="an-pos" type="range" step="0.02" aria-label="Instante">
         <span class="an-lap num"></span>
+        <select class="an-pick" aria-label="Fantasma" title="Otra vuelta en la misma animación"></select>
         <select class="an-circuit" aria-label="Circuito" title="Ver otro circuito con una vuelta de muestra"><option value="">Esta sesión</option></select>
         <select class="an-rate" aria-label="Velocidad de reproducción">${RATES.map((r) => `<option value="${r}" ${r === 1 ? "selected" : ""}>×${String(r).replace(".", ",")}</option>`).join("")}</select></div>`;
+    this.cells = Object.fromEntries(ROWS.map(([key]) => {
+      const root = this.$(`.an-${key}`);
+      return [key, { root, fill: root.querySelector("i"), mark: root.querySelector("u"), value: root.querySelector("b"), other: root.querySelector("s") }];
+    }));
+    this.setMore(localStorage.getItem(MORE_KEY) !== "0");
     const red = limitFor("inverter.rpm")?.red_hi ?? DIAL_RPM;
     this.$(".an-dial .red").style.strokeDasharray = `0 ${(red / DIAL_RPM) * 100} 100`;
     api.circuits().then(({ circuits }) => circuits.forEach((c) => this.$(".an-circuit").insertAdjacentHTML("beforeend", `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}, muestra</option>`))).catch(() => {});
     this.$(".an-circuit").addEventListener("change", (e) => { e.target.blur(); this.setSample(e.target.value); });
     this.$(".an-play").addEventListener("click", () => this.toggle());
     this.$(".an-rider").addEventListener("click", (e) => { e.currentTarget.blur(); this.setRider(!this.rider); });
+    this.$(".an-more").addEventListener("click", (e) => { e.currentTarget.blur(); this.setMore(!this.el.classList.contains("more")); });
+    this.$(".an-pick").addEventListener("change", (e) => {
+      e.target.blur();
+      localStorage.setItem(GHOST_KEY, e.target.value === "best" ? "best" : "");
+      this.setGhost(e.target.value);
+    });
     this.$(".an-close").addEventListener("click", () => this.onClose());
     this.$(".an-full").addEventListener("click", () => this.toggleFull());
     this.$(".an-rate").addEventListener("change", (e) => { this.rate = Number(e.target.value); e.target.blur(); });
@@ -327,4 +457,20 @@ export class Animation {
     });
     canvas.addEventListener("wheel", (e) => { e.preventDefault(); this.scene?.zoom(Math.exp(e.deltaY * 0.001)); this.paint(0); }, { passive: false });
   }
+}
+
+/** Metres -> point of the small map: the straight-line rule that fits what projectTrack gave. */
+function affine(ride, points) {
+  const known = points.map((p, i) => i).filter((i) => points[i]);
+  if (known.length < 3) return null;
+  const far = (from) => known.reduce((a, b) => (from(b) > from(a) ? b : a));
+  const a = known[0], b = far((i) => Math.hypot(ride.x[i] - ride.x[a], ride.y[i] - ride.y[a]));
+  const area = (i) => (ride.x[b] - ride.x[a]) * (ride.y[i] - ride.y[a]) - (ride.y[b] - ride.y[a]) * (ride.x[i] - ride.x[a]);
+  const c = far((i) => Math.abs(area(i))), det = area(c);
+  if (!det) return null;
+  return (x, y) => {
+    const u = ((x - ride.x[a]) * (ride.y[c] - ride.y[a]) - (y - ride.y[a]) * (ride.x[c] - ride.x[a])) / det;
+    const v = ((ride.x[b] - ride.x[a]) * (y - ride.y[a]) - (ride.y[b] - ride.y[a]) * (x - ride.x[a])) / det;
+    return [0, 1].map((k) => points[a][k] + u * (points[b][k] - points[a][k]) + v * (points[c][k] - points[a][k]));
+  };
 }

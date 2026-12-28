@@ -43,15 +43,15 @@ def names() -> List[Dict[str, str]]:
     return [{"id": p.stem, "name": load(p.stem)["name"]} for p in sorted(FOLDER.glob("*.json"))]
 
 
-def place(circuit: dict, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(distance to the centre line, height, slope %) at points of the circuit's frame."""
+def place(circuit: dict, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(distance to the centre line, height, slope %, metres along it) at points of the circuit's frame."""
     cx, cy, cz = (np.asarray(circuit[k], float) for k in "xyz")
     n, step = len(cx), circuit["step_m"]
     tx, ty = np.roll(cx, -1) - np.roll(cx, 1), np.roll(cy, -1) - np.roll(cy, 1)
     norm = np.hypot(tx, ty)
     k = max(int(round(SLOPE_M / step)), 1)
     slope = (np.roll(cz, -k) - np.roll(cz, k)) / (2 * k * step) * 100
-    dist, z, pct = (np.full(len(x), np.nan) for _ in range(3))
+    dist, z, pct, along_m = (np.full(len(x), np.nan) for _ in range(4))
     ok = np.flatnonzero(np.isfinite(x) & np.isfinite(y))
     for part in np.array_split(ok, len(ok) // 2000 + 1):
         dx, dy = x[part, None] - cx, y[part, None] - cy
@@ -62,7 +62,18 @@ def place(circuit: dict, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.n
         dist[part] = np.hypot(dx[row, i], dy[row, i])
         z[part] = np.interp(at, np.arange(n + 1), np.r_[cz, cz[0]])
         pct[part] = np.interp(at, np.arange(n + 1), np.r_[slope, slope[0]])
-    return dist, z, pct
+        along_m[part] = at * step
+    return dist, z, pct, along_m
+
+
+def road_metres(circuit: dict, dist: np.ndarray, along_m: np.ndarray) -> np.ndarray:
+    """Metres along the centre line, adding up lap after lap; NaN off the road (box, paddock).
+    The same place of the road is the same figure in every lap, whatever line it took:
+    metres ridden are not (up to 20 m apart at the same corner)."""
+    out = np.full(len(along_m), np.nan)
+    on = dist < ON_TRACK_M
+    out[on] = np.unwrap(along_m[on], period=len(circuit["x"]) * circuit["step_m"])
+    return out
 
 
 class _Edges:
@@ -159,7 +170,7 @@ def _ease(v: np.ndarray, half: int, window: np.ndarray) -> np.ndarray:
 
 def find(lat0: float, lon0: float, x: np.ndarray, y: np.ndarray, moving: np.ndarray) -> Optional[Dict]:
     """The circuit under a ride (x, y metres from lat0, lon0) with the height and slope
-    of every point, the offset of its frame and the ride kept on the road (x, y); None
+    of every point, its metres along the road, the offset of its frame and the ride kept on the road (x, y); None
     when it is at no known circuit."""
     if not moving.any():
         return None
@@ -169,11 +180,11 @@ def find(lat0: float, lon0: float, x: np.ndarray, y: np.ndarray, moving: np.ndar
         dy = (c["lat0"] - lat0) * M_PER_DEG_LAT
         if np.hypot(np.nanmedian(x[moving]) - dx, np.nanmedian(y[moving]) - dy) > c["length_m"]:
             continue
-        dist, z, slope = place(c, x - dx, y - dy)
+        dist = place(c, x - dx, y - dy)[0]
         if np.mean(dist[moving] < ON_TRACK_M) >= MIN_SHARE:
             rx, ry = keep_on_road(c, x - dx, y - dy, moving)
-            _, z, slope = place(c, rx, ry)
-            return {"id": item["id"], "dx": float(dx), "dy": float(dy), "z": z, "slope_pct": slope, "x": rx + dx, "y": ry + dy}
+            dist, z, slope, along = place(c, rx, ry)
+            return {"id": item["id"], "dx": float(dx), "dy": float(dy), "z": z, "slope_pct": slope, "road_m": road_metres(c, dist, along), "x": rx + dx, "y": ry + dy}
     return None
 
 
@@ -198,7 +209,7 @@ def sample_ride(circuit: dict) -> Dict[str, np.ndarray]:
     s = np.interp(t, clock, np.arange(n + 1))
     at = lambda a, last=None: np.interp(s, np.arange(n + 1), np.r_[a, a[0] if last is None else last])
     speed = at(v)
-    _, height, slope = place(circuit, at(x), at(y))
+    _, height, slope, _ = place(circuit, at(x), at(y))
     heading = np.unwrap(heading)
     lap = heading[0] + 2 * np.pi * np.round((heading[-1] - heading[0]) / (2 * np.pi))
     return {"t": t, "x": at(x), "y": at(y), "z": height, "slope_pct": slope,

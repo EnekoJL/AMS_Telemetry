@@ -14,19 +14,21 @@ export class Rider {
     this.bones = null;
   }
 
-  /** renderer: to make the soft reflections of the suit and the helmet. */
-  /** `own`: address of the team's rider; the plain one when there is none. */
-  async load(renderer, own = null) {
+  /** renderer: to make the soft reflections of the suit and the helmet.
+   *  own: address of the team's rider; the plain one when there is none.
+   *  paint: one material for all of it (the ghost) instead of its own. */
+  async load(renderer, own = null, paint = null) {
     const loader = new GLTFLoader();
     const answer = own && await fetch(own).catch(() => null);
     const scene = (answer && answer.status === 200
       ? await answer.arrayBuffer().then((data) => loader.parseAsync(data, "")).catch(() => loader.loadAsync(URL_GLB))
       : await loader.loadAsync(URL_GLB)).scene;
-    const reflections = studio(renderer);
+    const reflections = paint ? null : studio(renderer);
     scene.traverse((o) => {
       if (!o.isMesh) return;
-      o.castShadow = true;
+      o.castShadow = !paint;
       o.frustumCulled = false;                 // its box is the one of the rest posture
+      if (paint) { o.material.map?.dispose(); o.material.dispose(); o.material = paint; return; }
       o.material.vertexColors = true;
       if (o.material.map) o.material.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
       o.material.envMap = reflections;

@@ -27,6 +27,7 @@ export const api = {
   circuit: (id) => json(`/api/circuits/${encodeURIComponent(id)}`),
   circuitSample: (id) => json(`/api/circuits/${encodeURIComponent(id)}/sample`),
   motion: (id) => json(`${base(id)}/motion`),
+  ghosts: (id) => json(`${base(id)}/ghosts`),
   laps: (id) => json(`${base(id)}/laps`),
   lapCompare: (id, ref) => json(`${base(id)}/lapcompare` + (ref === null || ref === undefined ? "" : `?ref=${ref}`)),
   setShared: (dir, author) => json("/api/shared", {

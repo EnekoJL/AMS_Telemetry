@@ -26,6 +26,36 @@ export const CAMERAS = {
   cenital: { az: 0, el: 62, dist: 38, label: "Arriba" },
 };
 
+/** A bike on the road: where it points, the hill, the lean, its wheels and its rider. */
+class Rig {
+  constructor() {
+    this.yaw = new THREE.Group();        // where it points
+    this.pitch = new THREE.Group();      // up or down the hill
+    this.roll = new THREE.Group();       // lean, about the line between the two contact patches
+    this.pitch.add(this.roll);
+    this.yaw.add(this.pitch);
+    this.wheels = [];
+    this.rider = new Rider();
+  }
+
+  setModel(model, contacts) {
+    this.roll.clear();
+    this.wheels = ["wheel_front", "wheel_rear"].map((n) => model.getObjectByName(n)).filter(Boolean);
+    this.rider.bike = contacts;
+    this.roll.add(model, this.rider.group);
+  }
+
+  /** up = height of the road under it. groundUnder(p) = height of the ground under one of its points. */
+  place(s, up, groundUnder) {
+    this.yaw.position.set(s.x, 0.02 + up, -s.y);
+    this.pitch.rotation.z = -Math.atan((s.slope_pct ?? 0) / 100);      // nose (-x) up on a climb
+    this.yaw.rotation.y = Math.atan2(-Math.cos(s.heading_deg * RAD), -Math.sin(s.heading_deg * RAD));
+    this.roll.rotation.x = -(s.lean_deg ?? 0) * RAD;       // + = right
+    if (this.rider.group.visible) this.rider.pose(s, groundUnder);
+    for (const w of this.wheels) w.rotation.z = ((s.dist_m ?? 0) / WHEEL_R) % (2 * Math.PI);
+  }
+}
+
 export class BikeScene {
   constructor(canvas) {
     this.canvas = canvas;
@@ -46,16 +76,12 @@ export class BikeScene {
     this.shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(6, 6).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.45 }));
     this.shadowPlane.receiveShadow = true;
     this.shadowPlane.position.y = 0.02;
-    this.yaw = new THREE.Group();        // where it points
-    this.pitch = new THREE.Group();      // up or down the hill
-    this.roll = new THREE.Group();       // lean, about the line between the two contact patches
-    this.pitch.add(this.roll, this.shadowPlane);
-    this.yaw.add(this.pitch);
-    this.scene.add(this.ground, this.yaw);
-    this.wheels = [];
+    this.bike = new Rig();
+    this.bike.pitch.add(this.shadowPlane);
+    this.ghost = null;                   // made the first time one is asked for
+    this.scene.add(this.ground, this.bike.yaw);
     this.cam = { ...CAMERAS.tras };
     this.camHeading = null;
-    this.rider = new Rider();
     this.applyTheme();
     this.setBike(simpleBike(), SIMPLE_BIKE);
   }
@@ -67,7 +93,6 @@ export class BikeScene {
   }
 
   setBike(model, contacts = TEAM_BIKE) {
-    this.roll.clear();
     const box = new THREE.Box3().setFromObject(model);
     model.position.y -= box.min.y;                          // tyres on the ground
     const aniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -84,13 +109,33 @@ export class BikeScene {
         if (m.map) m.map.anisotropy = aniso;
       }
     });
-    this.wheels = ["wheel_front", "wheel_rear"].map((n) => model.getObjectByName(n)).filter(Boolean);
-    this.roll.add(model);
-    this.rider.bike = contacts;
-    this.roll.add(this.rider.group);
+    this.bike.setModel(model, contacts);
+    this.model = [model, contacts];
+    if (this.ghost) this.dressGhost();
   }
 
-  showRider(on) { this.rider.group.visible = on; }
+  get rider() { return this.bike.rider; }
+
+  showRider(on) { for (const b of [this.bike, this.ghost]) if (b) b.rider.group.visible = on; }
+
+  /** The ghost bike: same shapes in one see-through colour. Half of the samples of every
+   *  pixel are left out (alpha to coverage), so one pass is enough and nothing inside shows. */
+  async addGhost() {
+    if (this.ghost) return;
+    this.ghostPaint = new THREE.MeshLambertMaterial({ color: cssVar("--ghost"), emissive: cssVar("--ghost"), emissiveIntensity: 0.35, opacity: 0.5, alphaToCoverage: true, side: THREE.DoubleSide });
+    this.ghost = new Rig();
+    this.ghost.yaw.visible = false;
+    this.ghost.rider.group.visible = this.rider.group.visible;
+    this.scene.add(this.ghost.yaw);
+    this.dressGhost();
+    await this.ghost.rider.load(this.renderer, null, this.ghostPaint);
+  }
+
+  dressGhost() {
+    const copy = this.model[0].clone(true);              // shares the shapes, not the paint
+    copy.traverse((o) => { if (o.isMesh) { o.material = this.ghostPaint; o.castShadow = false; } });
+    this.ghost.setModel(copy, this.model[1]);
+  }
 
   applyTheme() {
     const dark = document.documentElement.dataset.theme !== "light";
@@ -98,6 +143,7 @@ export class BikeScene {
                     road: dark ? "#3a3f41" : "#8d9690", edge: dark ? "#cfd8d2" : "#ffffff" };
     this.scene.background = new THREE.Color(this.colors.sky);
     this.renderer.toneMappingExposure = dark ? 0.95 : 1.05;
+    for (const c of ["color", "emissive"]) this.ghostPaint?.[c].set(cssVar("--ghost"));
     if (this.track) this.setTrack(...this.track);
   }
 
@@ -133,11 +179,11 @@ export class BikeScene {
   }
 
   /** Height of the asphalt or the kerb under a point of the bike, over the plane of its tyres. */
-  groundUnder(p) {
+  groundUnder(p, bike) {
     const [ride, , , c] = this.track ?? [];
     if (!c) return 0;
-    this.yaw.updateMatrixWorld();
-    const local = new THREE.Vector3(...p).applyMatrix4(this.roll.matrix), world = local.clone().applyMatrix4(this.pitch.matrixWorld);
+    bike.yaw.updateMatrixWorld();
+    const local = new THREE.Vector3(...p).applyMatrix4(bike.roll.matrix), world = local.clone().applyMatrix4(bike.pitch.matrixWorld);
     // never under the plane of the tyres: the speed line is painted there
     return Math.max(roadHeight(c, world.x - ride.circuit.dx, -world.z - ride.circuit.dy) - this.base - (world.y - local.y), 0);
   }
@@ -183,24 +229,24 @@ export class BikeScene {
   }
 
   /** Draw the bike as sample s says (ride.js). dt = seconds since the last
-   *  picture (the camera turns after the bike), 0 = jump there. */
-  draw(s, dt) {
+   *  picture (the camera turns after the bike), 0 = jump there. ghost: sample of the other lap, or null. */
+  draw(s, dt, ghost = null) {
+    const put = (bike, at) => bike.place(at, this.height(at.z), (p) => this.groundUnder(p, bike));
+    if (this.ghost) {
+      this.ghost.yaw.visible = Boolean(ghost) && ghost.x !== null && ghost.y !== null;
+      if (this.ghost.yaw.visible) put(this.ghost, ghost);
+    }
     if (s && s.x !== null && s.y !== null) {
-      this.yaw.position.set(s.x, 0.02 + this.height(s.z), -s.y);
-      this.pitch.rotation.z = -Math.atan((s.slope_pct ?? 0) / 100);      // nose (-x) up on a climb
-      this.yaw.rotation.y = Math.atan2(-Math.cos(s.heading_deg * RAD), -Math.sin(s.heading_deg * RAD));
-      this.roll.rotation.x = -(s.lean_deg ?? 0) * RAD;       // + = right
-      if (this.rider.group.visible) this.rider.pose(s, (p) => this.groundUnder(p));
-      for (const w of this.wheels) w.rotation.z = ((s.dist_m ?? 0) / WHEEL_R) % (2 * Math.PI);
-      this.sun.target.position.copy(this.yaw.position);
-      this.sun.position.copy(this.yaw.position).add(new THREE.Vector3(2, 7, 2.5));
+      put(this.bike, s);
+      this.sun.target.position.copy(this.bike.yaw.position);
+      this.sun.position.copy(this.bike.yaw.position).add(new THREE.Vector3(2, 7, 2.5));
       if (this.camHeading === null || !dt) this.camHeading = s.heading_deg;
       const diff = ((s.heading_deg - this.camHeading + 540) % 360) - 180;
       this.camHeading += diff * (1 - Math.exp(-dt * 5));
     }
     const { az, el, dist } = this.cam;
     const a = ((this.camHeading ?? 0) + 180 - az) * RAD, flat = dist * Math.cos(el * RAD);
-    const look = this.yaw.position;
+    const look = this.bike.yaw.position;
     this.camera.position.set(look.x + Math.sin(a) * flat, look.y + 0.55 + dist * Math.sin(el * RAD), look.z - Math.cos(a) * flat);
     this.camera.lookAt(look.x, look.y + 0.55, look.z);
     this.renderer.render(this.scene, this.camera);
