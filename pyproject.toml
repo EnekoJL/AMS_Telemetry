@@ -1,6 +1,6 @@
 [project]
 name = "ams-telemetry"
-version = "2.2.0"  # 2.2.0: Contra rpm view removed, mini map turned like the main one; 2.1.0: team database in a shared folder; 2.0.0: viewer taken from Testing_FK1 (FK1_Viewer 1.2.0)
+version = "2.3.0"  # 2.3.0: team logo and green, light / dark theme, version on the page; 2.2.0: Contra rpm view removed, mini map turned like the main one; 2.1.0: team database in a shared folder; 2.0.0: viewer taken from Testing_FK1 (FK1_Viewer 1.2.0)
 description = "AMS SD log parser and local web viewer for the recordings (.bin)"
 requires-python = ">=3.10"
 dependencies = ["fastapi>=0.110", "uvicorn>=0.28", "python-multipart>=0.0.9", "numpy>=1.24"]

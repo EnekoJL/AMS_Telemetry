@@ -24,6 +24,7 @@ from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
 
 from AMS_Parser.convert import convert
 from AMS_Parser.main import format_summary
+from AMS_Viewer import __version__
 
 SESSION_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(_\d+)?$")
 # What the user says about the bike for a recording (session.json "setup").
@@ -34,7 +35,6 @@ NAME_DATE_RE = re.compile(r"(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})")
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]")
 INCOMING = ".incoming"
 CHUNK_B = 1 << 20
-VIEWER_VERSION = "0.1.0"
 
 
 class StoreError(Exception):
@@ -259,7 +259,7 @@ class Store:
             "records": result.audit.records, "lost_records": result.audit.lost_records,
             "seq_gaps": len(result.audit.seq_gaps), "truncated": result.audit.truncated,
             "decode_errors": result.decode_errors, "rows_per_table": result.rows_per_table,
-            "viewer_version": VIEWER_VERSION,
+            "viewer_version": __version__,
         }
         base = start.strftime("%Y-%m-%d_%H-%M-%S")
         with self._lock:

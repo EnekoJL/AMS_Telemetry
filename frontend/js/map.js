@@ -66,7 +66,7 @@ export class TrackMap {
     this.span = Math.max(hi - lo, 1);
     this.drawRuns(this.trackLayer, 0, n, 1);
     this.marker = L.circleMarker([track.lat[0], track.lon[0]], {
-      radius: 7, color: "#fff", weight: 2.5, fillColor: "#ff7a1a", fillOpacity: 1, interactive: false,
+      radius: 7, color: "#0b1016", weight: 3, fillColor: "#fff", fillOpacity: 1, interactive: false,
     }).addTo(this.map);
     document.getElementById("speed-legend").innerHTML =
       `<div>Velocidad GPS</div><div class="ramp" style="background:${RAMP_CSS}"></div>` +

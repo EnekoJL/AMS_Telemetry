@@ -10,10 +10,8 @@ import { escapeHtml, fmtLap } from "./format.js";
 import { projectTrack } from "./lap_map.js";
 import { layout } from "./layout.js";
 import { state, tvZoom } from "./state.js";
+import { C, cssVar } from "./theme.js";
 
-const css = getComputedStyle(document.documentElement);
-const cssVar = (name) => css.getPropertyValue(name).trim();
-const C = { ink2: cssVar("--ink-2"), grid: cssVar("--line-soft"), axis: cssVar("--line"), ink3: cssVar("--ink-3") };
 const FONT = '400 12px "IBM Plex Sans", "Segoe UI", sans-serif';
 const HEIGHT = 170;
 const SLOTS = 7;

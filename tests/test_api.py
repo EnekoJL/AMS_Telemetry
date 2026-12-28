@@ -1,5 +1,6 @@
 """HTTP API end to end with a synthetic recording."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,19 @@ def test_errors(client):
     big = b"\0" * (1 << 20) + b"\0" * 4096                          # > 1 MiB limit of the test client
     assert client.post("/api/sessions", files={"file": ("big.bin", big)}).status_code == 413
     assert client.post("/api/sessions/import", json={"name": "nope.bin"}).status_code == 404
+
+
+def test_version_is_the_one_of_pyproject(client):
+    pyproject = (FRONTEND.parent / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'version = "{client.get("/api/version").json()["version"]}"' in pyproject
+
+
+def test_both_themes_define_the_same_colours():
+    css = (FRONTEND / "css" / "viewer.css").read_text(encoding="utf-8")
+    dark, light = (set(re.findall(r"(--[\w-]+):", css.split(f':root[data-theme="{t}"] {{')[1].split("}")[0])) for t in ("dark", "light"))
+    assert dark == light and {f"--s{i}" for i in range(1, 8)} <= light
+    used = set(re.findall(r"var\((--[\w-]+)", css))
+    assert used - set(re.findall(r"(--[\w-]+):", css)) == {"--c", "--accent"}     # these two are set from JS
 
 
 def test_frontend_is_served(client):

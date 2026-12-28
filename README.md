@@ -316,14 +316,20 @@ dashboard limits (Testing_FK1), pinned in the same test.
   - `sessions.js` for the sessions page, `team_db.js` for its team database strip, `setup.js` for the bike setup form and labels;
   - `map.js`, `hud.js`, `app.js`.
 - **Look:**
-  - slate blue-grey background;
-  - one signature colour, the orange of the bike's high-voltage cabling, kept
-    for what matters now (energy, selected lap, cursor);
+  - dark (graphite) and light theme: button in the top bar, remembered in the
+    browser; the first time it follows the system. Both sets of colours are in
+    `css/viewer.css`, `js/theme.js` switches them;
+  - team logo (`frontend/img/`, white on dark, black on light) and the viewer
+    version next to it (`__version__` in `src/AMS_Viewer/__init__.py`, the same
+    as `pyproject.toml`; a test checks it);
+  - one signature colour, the green of the team logo (`#3cad49`), kept
+    for what matters now (main button, selected lap, cursor);
   - timing purple and green only in the lap tower;
   - typeface IBM Plex Sans (variable, OFL, `vendor/fonts`), tabular figures,
     compact sizes (13 px text) so it fits a laptop at 125–150 % Windows
     scaling;
-  - series use a colour-blind-checked categorical palette (7 slots), and
+  - series use a colour-blind-checked categorical palette (7 slots, one set per
+    theme with the same clashing pairs), and
     red / amber are reserved for limits;
   - **every channel keeps its colour in every chart** (`panels.js`: its
     `slot`); a channel added with `＋` keeps it too unless that chart already
@@ -345,7 +351,7 @@ dashboard limits (Testing_FK1), pinned in the same test.
 ## Tests
 
 ```bash
-python3 -m pytest -q      # 108 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
+python3 -m pytest -q      # 110 tests: parser (tests/parser: log format vs the firmware headers, CAN decoding, CSVs),
                           # store, team database, setups, data, pulls, decimation, laps / energy, lap compare, API, limits,
                           # frontend served, frontend labels (tests/js, run with Node when installed)
 ```

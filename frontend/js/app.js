@@ -10,6 +10,7 @@ import { Sessions } from "./sessions.js";
 import { SetupForm, setupSummary } from "./setup.js";
 import { LapView } from "./lap_view.js";
 import { on, setView, state, tvZoom } from "./state.js";
+import { toggleTheme } from "./theme.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -281,6 +282,13 @@ $("btn-map").addEventListener("click", toggleMap);
 $("btn-hud").addEventListener("click", () => toggle("hudVisible"));
 $("btn-laps").addEventListener("click", () => toggleLaps());
 $("btn-reset").addEventListener("click", () => (state.selectedLap ? selectLap(null) : charts.resetZoom()));
+$("btn-theme").addEventListener("click", toggleTheme);
+on("theme", () => {
+  if (!state.sessionId) return;
+  if (lapView.open) { lapView.render(); return; }     // the time charts are rebuilt when it closes
+  charts.build();
+  requestCursorValues(state.cursorT ?? Math.min(1, state.duration));
+});
 $("btn-help").addEventListener("click", () => { $("help").hidden = false; });
 // ---- map: zoom, rotation (kept for every session: same circuit), full screen ----
 
@@ -411,6 +419,7 @@ function toast(message, error = false) {
 // ---- start ------------------------------------------------------------------------------------
 
 (async function start() {
+  api.version().then((v) => { $("version").textContent = `v${v.version}`; }).catch(() => {});
   const params = new URLSearchParams(location.hash.slice(1));
   const fromHash = params.get("s");
   if (fromHash) {

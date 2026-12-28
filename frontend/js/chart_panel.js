@@ -1,17 +1,11 @@
 // One panel = header (title, channel chips, tools) + one uPlot chart.
 import { api } from "./api.js";
 import { state, tvZoom } from "./state.js";
+import { C, cssVar } from "./theme.js";
 import { enabledChannels, extraChannels, layout, saveLayout, setEnabledChannels, toggleExtra } from "./layout.js";
 import { CELL_IDS, slotForExtra } from "./panels.js";
 import { escapeHtml, fmtTime, fmtValue, limitClass, limitFor } from "./format.js";
 
-const css = getComputedStyle(document.documentElement);
-const cssVar = (name) => css.getPropertyValue(name).trim();
-const C = {
-  ink2: cssVar("--ink-2"), ink3: cssVar("--ink-3"), grid: cssVar("--line-soft"), axis: cssVar("--line"),
-  warning: cssVar("--warning"), critical: cssVar("--critical"), cell: "#4d5a68", hv: cssVar("--hv"),
-  line: cssVar("--line"),
-};
 // Whole pixels: uPlot scales only the integer part of a font size ("11.5px" -> "11.8px" at 150 %).
 const FONT = '400 12px "IBM Plex Sans", "Segoe UI", sans-serif';
 const DEFAULT_HEIGHT = 170;
@@ -88,7 +82,7 @@ export class ChartPanel {
     const el = document.createElement("article");
     el.className = "panel";
     el.dataset.id = this.def.id;
-    el.style.setProperty("--accent", cssVar(`--d-${this.def.domain}`));
+    el.style.setProperty("--accent", `var(--d-${this.def.domain})`);
     if (layout.collapsed[this.def.id] ?? this.def.collapsed) el.classList.add("collapsed");
     el.innerHTML = `
       <div class="panel-head">
@@ -325,7 +319,7 @@ export class ChartPanel {
     const sel = state.selectedLap;
     if (sel && sel.t1 > xmin && sel.t0 < xmax) {
       const x0 = u.valToPos(Math.max(sel.t0, xmin), "x", true), x1 = u.valToPos(Math.min(sel.t1, xmax), "x", true);
-      ctx.fillStyle = "rgba(255, 122, 26, 0.07)";
+      ctx.fillStyle = C.lapBand;
       ctx.fillRect(x0, top, x1 - x0, height);
     }
     ctx.font = `500 ${10.5 * px}px "IBM Plex Sans", "Segoe UI", sans-serif`;
@@ -333,7 +327,7 @@ export class ChartPanel {
     for (const lap of report.laps) {
       if (lap.kind === "out" || lap.t0 <= xmin || lap.t0 >= xmax) continue;
       const x = Math.round(u.valToPos(lap.t0, "x", true)) + 0.5;
-      ctx.strokeStyle = C.line;
+      ctx.strokeStyle = C.axis;
       ctx.lineWidth = px;
       ctx.setLineDash([]);
       ctx.beginPath();

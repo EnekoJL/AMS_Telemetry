@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AMS Telemetría</title>
   <link rel="preload" href="vendor/fonts/ibm-plex-sans-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" type="image/png" href="img/favicon.png">
+  <script src="js/theme_boot.js"></script>
   <script src="js/tv_boot.js"></script>
   <link rel="stylesheet" href="vendor/uPlot.min.css">
   <link rel="stylesheet" href="vendor/leaflet.css">
@@ -13,13 +15,13 @@
 <body>
   <header class="bar">
     <a class="brand" href="#" title="AMS Telemetría">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 13.5h6.2L9 22l10-12.2h-6.4L13.5 2z" fill="#ff7a1a"/></svg>
-      <span class="brand-name">AMS</span><span class="brand-sub">Telemetría</span>
+      <span class="logo" role="img" aria-label="AMS"></span>
+      <span class="brand-text"><span class="brand-sub">Telemetría</span><span id="version" class="version"></span></span>
     </a>
     <div id="session-info" class="session"></div>
     <nav class="actions">
       <button id="btn-sessions" class="ghost">Sesiones</button>
-      <label class="btn btn-hv" title="Abrir una grabación .bin de la SD">Subir grabación<input id="file-input" type="file" accept=".bin" hidden></label>
+      <label class="btn btn-brand" title="Abrir una grabación .bin de la SD">Subir grabación<input id="file-input" type="file" accept=".bin" hidden></label>
       <span class="vsep"></span>
       <div class="seg" role="group" aria-label="Vistas">
         <button id="btn-deck" aria-pressed="true" title="Resumen, mapa y vueltas (R)">Resumen</button>
@@ -30,6 +32,10 @@
       <button id="btn-panels" class="ghost" title="Elegir y ordenar gráficas">Gráficas</button>
       <button id="btn-reset" class="ghost" title="Ver toda la sesión (0 o doble clic)">Ver todo</button>
       <button id="btn-files" class="ghost" title="Descargar CSV, .bin o zip">Descargas</button>
+      <button id="btn-theme" class="ghost" title="Cambiar entre modo claro y oscuro">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      </button>
       <button id="btn-help" class="ghost" title="Atajos de teclado (?)">?</button>
     </nav>
   </header>
@@ -86,7 +92,8 @@
       </div>
     </section>
     <div id="welcome" class="welcome">
-      <h1>AMS <span>Telemetría</span></h1>
+      <span class="logo" role="img" aria-label="AMS"></span>
+      <h1>Telemetría</h1>
       <p>Arrastra aquí una grabación <b>.bin</b> de la SD o pulsa <b>Subir grabación</b>.
          Las sesiones ya guardadas están en <b>Sesiones</b>.</p>
     </div>

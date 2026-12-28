@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from AMS_Parser.log_format import BMS_FAULT_BITS
-from AMS_Viewer import channels as ch
+from AMS_Viewer import __version__, channels as ch
 from AMS_Viewer.data import SessionCache, SessionData
 from AMS_Viewer.decimate import minmax, value_at
 from AMS_Viewer.lapcompare import MAX_LAPS, lap_traces
@@ -132,6 +132,10 @@ def create_app(logs_root: Path, max_upload_B: int = 512 << 20, allow_config: boo
             except StoreError as exc:
                 out["share_error"] = str(exc)
         return out
+
+    @app.get("/api/version")
+    def version():
+        return {"version": __version__}
 
     @app.get("/api/sessions")
     def list_sessions():

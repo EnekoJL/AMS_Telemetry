@@ -13,6 +13,7 @@ async function json(url, opts) {
 const base = (id) => `/api/sessions/${encodeURIComponent(id)}`;
 
 export const api = {
+  version: () => json("/api/version"),
   sessions: () => json("/api/sessions"),
   meta: (id) => json(base(id)),
   track: (id) => json(`${base(id)}/track`),
