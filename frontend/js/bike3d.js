@@ -7,6 +7,8 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { GLTFLoader } from "../vendor/three/GLTFLoader.js";
 import { rampColor } from "./format.js";
+import { Rider } from "./rider.js";
+import { SIMPLE_BIKE, TEAM_BIKE } from "./rider_pose.js";
 import { cssVar } from "./theme.js";
 
 const RAD = Math.PI / 180;
@@ -53,7 +55,7 @@ export class BikeScene {
     this.cam = { ...CAMERAS.tras };
     this.camHeading = null;
     this.applyTheme();
-    this.setBike(simpleBike());
+    this.setBike(simpleBike(), SIMPLE_BIKE);
   }
 
   /** The team's model; without it the simple one stays. */
@@ -62,7 +64,7 @@ export class BikeScene {
     this.setBike(gltf.scene);
   }
 
-  setBike(model) {
+  setBike(model, contacts = TEAM_BIKE) {
     this.roll.clear();
     const box = new THREE.Box3().setFromObject(model);
     model.position.y -= box.min.y;                          // tyres on the ground
@@ -78,7 +80,13 @@ export class BikeScene {
     });
     this.wheels = ["wheel_front", "wheel_rear"].map((n) => model.getObjectByName(n)).filter(Boolean);
     this.roll.add(model);
+    const shown = this.rider?.group.visible ?? true;
+    this.rider = new Rider(contacts);
+    this.rider.group.visible = shown;
+    this.roll.add(this.rider.group);
   }
+
+  showRider(on) { this.rider.group.visible = on; }
 
   applyTheme() {
     const dark = document.documentElement.dataset.theme !== "light";
@@ -168,6 +176,7 @@ export class BikeScene {
       this.pitch.rotation.z = -Math.atan((s.slope_pct ?? 0) / 100);      // nose (-x) up on a climb
       this.yaw.rotation.y = Math.atan2(-Math.cos(s.heading_deg * RAD), -Math.sin(s.heading_deg * RAD));
       this.roll.rotation.x = -(s.lean_deg ?? 0) * RAD;       // + = right
+      if (this.rider.group.visible) this.rider.pose(s);
       for (const w of this.wheels) w.rotation.z = ((s.dist_m ?? 0) / WHEEL_R) % (2 * Math.PI);
       this.sun.target.position.copy(this.yaw.position);
       this.sun.position.copy(this.yaw.position).add(new THREE.Vector3(2, 7, 2.5));

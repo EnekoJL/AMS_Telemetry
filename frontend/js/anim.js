@@ -7,9 +7,11 @@ import { projectTrack } from "./lap_map.js";
 import { lapAt, lapName } from "./laps.js";
 import { layout } from "./layout.js";
 import { advance, playWindow, sampleRide } from "./ride.js";
+import { riderMoves } from "./rider_pose.js";
 import { on, state } from "./state.js";
 
 const RATES = [0.25, 0.5, 1, 2, 4];
+const RIDER_KEY = "ams.rider";
 const SYNC_MS = 100;            // charts and values: 10 times a second while playing
 const MAP = { width: 170, maxHeight: 130, pad: 10 };
 const GAUGE = 60;               // degrees at the ends of the lean gauge
@@ -58,6 +60,7 @@ export class Animation {
         this.onClose();
         return;
       }
+      this.setRider(localStorage.getItem(RIDER_KEY) !== "0");
       this.scene.loadModel("/api/bike-model").then(() => this.paint(0))
         .catch(() => { this.$(".an-note").hidden = false; });
     }
@@ -68,7 +71,7 @@ export class Animation {
       if (cid && !this.circuits.has(cid)) this.circuits.set(cid, await api.circuit(cid));
       if (state.sessionId !== id || !this.open || this.sample !== sample) return;      // something else was opened meanwhile
       if (!ride.t.some((_, i) => ride.heading_deg[i] !== null)) throw new Error("Esta grabación no tiene recorrido GPS para animar");
-      this.ride = ride;
+      this.ride = Object.assign(ride, riderMoves(ride));
     } catch (err) {
       this.toast(err.message, true);
       this.onClose();
@@ -249,6 +252,14 @@ export class Animation {
     this.$(".an-play").title = this.playing ? "Pausa (espacio)" : "Reproducir (espacio)";
   }
 
+  setRider(on) {
+    this.rider = on;
+    localStorage.setItem(RIDER_KEY, on ? "1" : "0");
+    this.scene.showRider(on);
+    this.$(".an-rider").setAttribute("aria-pressed", on);
+    this.paint(0);
+  }
+
   toggleFull(force) {
     const full = force ?? !this.el.classList.contains("full");
     this.el.classList.toggle("full", full);
@@ -262,6 +273,7 @@ export class Animation {
       <div class="an-stage"><canvas></canvas>
         <div class="an-map"></div>
         <div class="map-tools"><div class="seg an-cams"></div>
+          <button class="small an-rider" title="Muñeco orientativo: su postura sale de la inclinación, la velocidad y la frenada, no está grabada">Piloto</button>
           <button class="small an-full" title="Pantalla completa (Esc para volver)">⤢</button>
           <button class="small an-close" title="Volver al mapa (A)">Ver mapa</button></div>
         <div class="an-top"><span class="an-clock-lap"></span><b class="num an-clock">—</b><span class="an-slope num" title="Pendiente de la pista (modelo de alturas del IGN)"></span></div>
@@ -289,6 +301,7 @@ export class Animation {
     api.circuits().then(({ circuits }) => circuits.forEach((c) => this.$(".an-circuit").insertAdjacentHTML("beforeend", `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}, muestra</option>`))).catch(() => {});
     this.$(".an-circuit").addEventListener("change", (e) => { e.target.blur(); this.setSample(e.target.value); });
     this.$(".an-play").addEventListener("click", () => this.toggle());
+    this.$(".an-rider").addEventListener("click", (e) => { e.currentTarget.blur(); this.setRider(!this.rider); });
     this.$(".an-close").addEventListener("click", () => this.onClose());
     this.$(".an-full").addEventListener("click", () => this.toggleFull());
     this.$(".an-rate").addEventListener("change", (e) => { this.rate = Number(e.target.value); e.target.blur(); });
